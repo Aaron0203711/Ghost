@@ -48,7 +48,8 @@ export function stepSlime(game, dt) {
     if (!puddle) continue;
     s.slimeNextAt = game.time + FLESH.SLIME_TICK;
     // 무적 시간을 무시하고, 맞아도 무적이 생기지 않는다
-    game.damage(s, puddle.owner, FLESH.SLIME_DAMAGE, { slime: 1 }, { invuln: false });
+    // 1:1 판의 피해 50% 감소를 받지 않고 언제나 매초 0.07칸
+    game.damage(s, puddle.owner, FLESH.SLIME_DAMAGE, { slime: 1 }, { invuln: false, raw: true });
     if (game.ended) return;
   }
 }

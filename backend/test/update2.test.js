@@ -378,7 +378,7 @@ test('경찰: 테이저건은 10m까지, 맞은 술래는 4초간 이동·공격
   assert.equal(c.hits, 1);
 });
 
-test('군인 소총: 0.5초마다 한 발, 맞은 술래 2초간 29.74% 감속, 10발 쓰면 12초 장전', () => {
+test('군인 소총: 0.5초마다 한 발, 맞은 술래 2초간 29.74% 감속(연달아 맞으면 2%씩 더), 10발 쓰면 12초 장전', () => {
   const { game, p, ev } = makeGame({ n: 2, scls: ['soldier'] });
   const h = p('p1');
   const so = p('p2');
@@ -398,11 +398,17 @@ test('군인 소총: 0.5초마다 한 발, 맞은 술래 2초간 29.74% 감속, 
   const full = speedFor('hunter', false, { cls: 'maniac' });
   assert.ok(Math.abs(h.budget - full * SOLDIER.SLOW_FACTOR * 0.6) < 0.01, '이동 속도 29.74% 감소');
   assert.ok(Math.abs(SOLDIER.SLOW_FACTOR - 0.7026) < 1e-9);
-  // 감속 중 다시 맞으면 2초로 초기화
+  assert.equal(h.rifleStacks, 1);
+  // 감속 중 다시 맞으면 2초로 초기화되고 2% 더 느려진다
   run(game, 0.5);
   game.handleSkill('p2', { yaw: 0 });
   run(game, 0.15);
   assert.ok(Math.abs(h.rifleSlowUntil - game.time - SOLDIER.SLOW_TIME) < 0.11, '다시 2초');
+  assert.equal(h.rifleStacks, 2);
+  assert.equal(ev('rifleEnd').at(-1).msg.n, 2);
+  h.budget = 0;
+  run(game, 1);
+  assert.ok(Math.abs(h.budget - full * (SOLDIER.SLOW_FACTOR - 0.02) * 0.6) < 0.01, '두 발째: 31.74% 감소');
   run(game, SOLDIER.SLOW_TIME + 0.1);
   assert.ok(Math.abs(h.budget - full * 0.6) < 0.01, '2초 뒤 원래 속도');
   // 30m 밖은 안 닿음
@@ -515,7 +521,7 @@ test('생존자 직업: 대기실에서 받은 직업이 게임에 들어가고,
     return c;
   };
   const a = mk('A', 'ninja');
-  const b = mk('B', 'hacker');
+  const b = mk('B', 'bogus');
   mgr.handle(a, { t: 'create' });
   mgr.handle(b, { t: 'join', code: a.room.code, scls: 'engineer' });
   assert.deepEqual(a.last('room').players.map((q) => q.scls), ['ninja', 'engineer']);
@@ -527,7 +533,7 @@ test('생존자 직업: 대기실에서 받은 직업이 게임에 들어가고,
   const surv = start.players.find((q) => q.role === 'survivor');
   assert.equal(surv.scls, surv.id === a.id ? 'ninja' : 'engineer');
   assert.equal(start.players.find((q) => q.role === 'hunter').cls, 'clown');
-  const c = mk('C', 'hacker');
+  const c = mk('C', 'bogus');
   assert.equal(c.scls, 'doctor');
 });
 

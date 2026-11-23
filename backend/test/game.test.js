@@ -886,12 +886,15 @@ test('선장: 닻이 날아가 맞은 생존자를 피해 없이 1.5초 동안 �
   run(game, 1.6);
   assert.ok(!s1.pulledBy, '1.5초 뒤 끝남');
   assert.ok(Math.hypot(s1.x - 0, s1.z - -1.3) < 0.3, `선장 앞 (${s1.x.toFixed(2)}, ${s1.z.toFixed(2)})`);
-  // 쿨타임 7.5초
+  // 쿨타임 12초
   game.handleSkill('p1', { yaw: 0 });
   assert.equal(game.anchorSeq, 1, '쿨타임 중');
   run(game, 6);
   game.handleSkill('p1', { yaw: 0 });
-  assert.equal(game.anchorSeq, 2, '7.5초 뒤 다시');
+  assert.equal(game.anchorSeq, 1, '7.5초 뒤에도 쿨타임 중');
+  run(game, 4.6);
+  game.handleSkill('p1', { yaw: 0 });
+  assert.equal(game.anchorSeq, 2, '12초 뒤 다시');
 });
 
 test('선장: 닻은 최대 20m, 벽에 막힘. 끌려오다 벽에 막히면 멈춤', () => {

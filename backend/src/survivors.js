@@ -1,4 +1,4 @@
-// 생존자 직업 스킬: 의사(회복), 경찰(테이저건), 군인(소총), 닌자(분신), 엔지니어(로봇), 마라토너(스퍼트).
+// 생존자 직업 스킬: 의사(회복), 경찰(테이저건), 군인(소총), 닌자(분신), 엔지니어(로봇), 마라토너(스퍼트), 해커(해킹).
 // 푸드파이터는 패시브(체력 +4칸, 스태미나 8초)라 스킬이 없다. 판정은 모두 서버가 한다.
 
 import {
@@ -12,6 +12,7 @@ import {
   NINJA,
   ENGINEER,
   MARATHONER,
+  HACKER,
   survivorSkillCooldown,
 } from '../../shared/constants.js';
 import { endDash, worldFor } from './abilities.js';
@@ -53,6 +54,9 @@ export function useSurvivorSkill(game, p, msg = {}) {
       break;
     case SURVIVOR_CLASS.MARATHONER:
       ok = sprint(game, p);
+      break;
+    case SURVIVOR_CLASS.HACKER:
+      ok = hack(game, p);
       break;
     default:
       return false; // 푸드파이터: 패시브
@@ -163,7 +167,7 @@ function fireRifle(game, p) {
   return true;
 }
 
-/** 소총 탄: 초속 150m로 30m까지, 벽에 막힘. 맞은 술래는 2초 동안 29.74% 감속 (다시 맞으면 2초로 초기화). 장전 완료 처리 */
+/** 소총 탄: 초속 150m로 30m까지, 벽에 막힘. 맞은 술래는 2초 동안 감속: 첫 발 29.74%, 2초 안에 또 맞으면 한 발마다 2%씩 더 (최대 10발분, 맞을 때마다 2초로 초기화). 장전 완료 처리 */
 export function stepRifles(game, dt) {
   for (const p of game.players.values()) {
     if (p.reloadUntil > 0 && game.time >= p.reloadUntil) {
@@ -186,14 +190,14 @@ export function stepRifles(game, dt) {
         if (h.role !== ROLE.HUNTER || !alive(h) || h.dive) continue; // 땅속의 익사자는 안 맞음
         if (Math.hypot(h.x - b.x, h.z - b.z) > SOLDIER.RADIUS + game.hunterRadius) continue;
         if (game.titan && b.y > 25) continue;
-        h.rifleSlowUntil = game.time + SOLDIER.SLOW_TIME;
-        end = { hit: h.id };
+        addRifleStack(game, h);
+        end = { hit: h.id, n: h.rifleStacks };
         break;
       }
       // 좀비도 술래처럼 2초 감속
       const zb = !end && zombieAt(game, b.x, b.z, SOLDIER.RADIUS);
       if (zb) {
-        zb.rifleSlowUntil = game.time + SOLDIER.SLOW_TIME;
+        addRifleStack(game, zb);
         end = { hit: null, zombie: zb.id };
       }
       if (!end && game.world.pointBlocked(b.x, b.y, b.z)) end = { hit: null };
@@ -201,9 +205,16 @@ export function stepRifles(game, dt) {
     }
     if (end) {
       game.rifleShots.splice(game.rifleShots.indexOf(b), 1);
-      game.emit(null, { t: 'event', kind: 'rifleEnd', rid: b.id, id: b.owner, x: r2(b.x), z: r2(b.z), hit: end.hit, ...(end.zombie ? { zombie: end.zombie } : {}) });
+      game.emit(null, { t: 'event', kind: 'rifleEnd', rid: b.id, id: b.owner, x: r2(b.x), z: r2(b.z), hit: end.hit, ...(end.n ? { n: end.n } : {}), ...(end.zombie ? { zombie: end.zombie } : {}) });
     }
   }
+}
+
+/** 소총에 맞음: 2초 안에 다시 맞으면 한 겹 더 (최대 10), 지속 시간은 2초로 초기화 */
+function addRifleStack(game, h) {
+  const stacking = game.time < (h.rifleSlowUntil || 0);
+  h.rifleStacks = stacking ? Math.min(SOLDIER.MAX_STACKS, (h.rifleStacks || 0) + 1) : 1;
+  h.rifleSlowUntil = game.time + SOLDIER.SLOW_TIME;
 }
 
 // ───────────── 닌자 ─────────────
@@ -277,4 +288,24 @@ function sprint(game, p) {
   p.boostUntil = game.time + MARATHONER.DURATION;
   game.emit(null, { t: 'event', kind: 'sprint', id: p.id, time: MARATHONER.DURATION });
   return true;
+}
+
+// ───────────── 해커 ─────────────
+
+/** 해킹: 7초 동안 이 해커에게만 술래 위치가 보인다 (지도 + 화면 화살표). 쿨타임 25초 */
+function hack(game, p) {
+  p.hackUntil = game.time + HACKER.DURATION;
+  game.emit(p.id, { t: 'event', kind: 'hack', id: p.id, time: HACKER.DURATION });
+  return true;
+}
+
+/** 해킹 중인 해커에게 보낼 술래 위치 (투명한 암살자·땅속 익사자 포함, 좀비 제외). 해킹 중이 아니면 null */
+export function hackView(game, p) {
+  if (p.scls !== SURVIVOR_CLASS.HACKER || !alive(p) || game.time >= (p.hackUntil || 0)) return null;
+  const hunters = [];
+  for (const h of game.players.values()) {
+    if (h.role !== ROLE.HUNTER || !alive(h)) continue;
+    hunters.push({ id: h.id, x: r2(h.x), z: r2(h.z) });
+  }
+  return { left: r2(p.hackUntil - game.time), hunters };
 }

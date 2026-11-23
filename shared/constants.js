@@ -85,19 +85,27 @@ export function stepStamina(s, wantsRun, moving, dt, max = RULES.STAMINA_MAX, re
  *         slowed(암살자 기습 후 → 절반), disguised(살가죽 변장 → 생존자 걷기 속도, 달리면 원래 술래 속도),
  *         scls(생존자 직업: 푸드파이터는 10% 느림),
  *         slowFactor(생존자 감속 배율: 덫이 풀린 뒤, 조준 저격, 실 함정), noRun(생존자 달리기 불가),
- *         rifleSlowed(군인 소총에 맞음 → 29.74% 감소, 곱해짐), boosted(마라토너 스킬 → 3% 증가) }
+ *         rifleStacks(군인 소총에 맞은 횟수 → 첫 발 29.74%, 한 발마다 2%씩 더 감소, 곱해짐), boosted(마라토너 스킬 → 3% 증가) }
  * 질주자는 기본 10% 빠르고, 살덩이는 기본 5% 느리다.
  */
 export function speedFor(role, running, mods = {}) {
   if (role === ROLE.HUNTER) {
-    // 군인 소총에 맞은 술래: 그때 속도에서 29.74% 감소 (다른 속도 변화와 곱해짐)
-    // 입체기동 모드의 거인은 모든 속도가 1.75배 (20km/h → 35km/h)
-    return hunterBaseSpeed({ ...mods, running }) * (mods.rifleSlowed ? SOLDIER.SLOW_FACTOR : 1) * (mods.titan ? TITAN.SPEED_FACTOR : 1);
+    // 군인 소총에 맞은 술래: 그때 속도에서 첫 발 29.74%, 한 발마다 2%씩 더 감소 (다른 속도 변화와 곱해짐)
+    // 입체기동 모드의 거인은 모든 속도가 TITAN.SPEED_FACTOR배
+    const rifle = rifleSlowFactor(mods.rifleStacks ?? (mods.rifleSlowed ? 1 : 0));
+    return hunterBaseSpeed({ ...mods, running }) * rifle * (mods.titan ? TITAN.SPEED_FACTOR : 1);
   }
   const base = running && !mods.noRun ? RULES.SURVIVOR_RUN_SPEED : RULES.SURVIVOR_WALK_SPEED;
   const cls = mods.scls === SURVIVOR_CLASS.FOODFIGHTER ? FOODFIGHTER.SPEED_FACTOR : 1;
   const boost = mods.boosted ? MARATHONER.SPEED_FACTOR : 1; // 마라토너 스킬: 걷기·달리기 모두 3% 증가
   return base * cls * boost * (mods.slowFactor ?? 1);
+}
+
+/** 군인 소총 감속 배율: n발 맞음 → 첫 발 -29.74%, 이후 한 발마다 -2% (최대 10발분, 약 -47.74%) */
+export function rifleSlowFactor(n) {
+  if (!(n > 0)) return 1;
+  const k = Math.min(SOLDIER.MAX_STACKS, Math.floor(n));
+  return SOLDIER.SLOW_FACTOR - SOLDIER.STACK_SLOW * (k - 1);
 }
 
 function hunterBaseSpeed(mods) {
@@ -309,7 +317,7 @@ export const CAPTAIN = Object.freeze({
   ANCHOR_RADIUS: 0.8,
   ROPE_RADIUS: 0.15, // 날아가는 닻과 선장 사이 밧줄. 닿아도 끌려온다
   PULL_TIME: 1.5,
-  SKILL_COOLDOWN: 7.5,
+  SKILL_COOLDOWN: 12,
 });
 
 /** 처녀귀신(ghost): 담장·벽 통과. 스킬로 보이는 생존자마다 작은 유령 유도탄 (5초, 맞으면 1칸) */
@@ -386,8 +394,8 @@ export function slimeRadius(born, now, r0 = FLESH.SLIME_RADIUS) {
 /**
  * 파묘자: 삽 근접 공격(2.3m, 쿨타임 2초, 1칸).
  * 패시브: 12초마다 맵의 무작위 빈 곳에 무덤이 생긴다(최대 10개, 모두에게 보임).
- * 스킬(쿨타임 10초): 파묘자에게서 30m 안의 가장 가까운 무덤 최대 2개를 파헤쳐 좀비를 꺼낸다(무덤은 사라짐).
- *   30m 안에 무덤이 없으면 쓰이지 않고 쿨타임도 안 돈다.
+ * 스킬(쿨타임 10초): 거리와 상관없이 맵 전체에서 파묘자와 가장 가까운 무덤 최대 2개를 파헤쳐 좀비를 꺼낸다(무덤은 사라짐).
+ *   맵에 무덤이 하나도 없으면 쓰이지 않고 쿨타임도 안 돈다.
  * 좀비(AI, 영구, 수 제한 없음): 시속 10km로 맵을 돌아다니다 시야(20m, 정면 120°, 벽에 가리지 않음)에 생존자가 들어오면 쫓아간다.
  *   놓치면 마지막으로 본 자리까지 간 뒤 다시 돌아다닌다. 공격은 1.5m, 쿨타임 1.5초, 1칸.
  *   테이저건(4초 스턴)·군인 소총(2초 감속)은 술래와 똑같이 맞고, 닌자 분신도 쫓아가 때리면 분신이 사라진다.
@@ -396,7 +404,7 @@ export function slimeRadius(born, now, r0 = FLESH.SLIME_RADIUS) {
 export const GRAVEDIGGER = Object.freeze({
   GRAVE_INTERVAL: 12,
   GRAVE_MAX: 10,
-  DIG_RANGE: 30,
+  DIG_RANGE: Infinity, // 범위 무제한
   DIG_COUNT: 2,
   SKILL_COOLDOWN: 10,
   ZOMBIE_SPEED: kmh(10),
@@ -441,14 +449,14 @@ export const CLASS_INFO = Object.freeze({
   maniac: { name: '미치광이', icon: '👹', desc: '방망이 3m (쿨타임 1초) · 덫 3개' },
   assassin: { name: '암살자', icon: '🥷', desc: '쿠나이 3m (쿨타임 1.5초) · 15초 투명화·이동 속도 +25% (쿨타임 8초)' },
   sniper: { name: '저격수', icon: '🎯', desc: '저격총 원거리 공격 (쿨타임 2초) · 조준 확대 · 30m 밖 명중 시 2칸' },
-  captain: { name: '선장', icon: '⚓', desc: '후크 3m (쿨타임 0.5초) · 닻이나 밧줄에 닿은 생존자를 끌고 옴 (쿨타임 7.5초)' },
+  captain: { name: '선장', icon: '⚓', desc: '후크 3m (쿨타임 0.5초) · 닻이나 밧줄에 닿은 생존자를 끌고 옴 (쿨타임 12초)' },
   ghost: { name: '처녀귀신', icon: '👻', desc: '담장·벽 통과(빠져나오면 1초간 25% 감속) · 할퀴기 3m (쿨타임 0.5초) · 보이는 생존자에게 유도탄 (쿨타임 7초)' },
   skinwalker: { name: '살가죽을 뒤집어 쓴 자', icon: '🎭', desc: '갈고리 4m (쿨타임 1.5초) · 생존자로 변장(발전기 수리하는 척), 공격하면 풀림 (쿨타임 5초)' },
   sprinter: { name: '질주자', icon: '⚡', desc: '이동 속도 +10% · 발차기 4m (쿨타임 1초) · 30m 질주 (쿨타임 15초)' },
   clown: { name: '광대', icon: '🤡', desc: '공 던지기 0.75칸 (쿨타임 0.5초, 11m) · 벽 사이 실 함정 4개 (23초마다 충전)' },
   drowned: { name: '익사자', icon: '🤿', desc: '작살 3m (쿨타임 1.5초) · 다이빙: 25m 안 원하는 곳으로 잠수해 튀어나와 지름 4m 안 생존자를 튕기고 감속 (쿨타임 20초)' },
   flesh: { name: '살덩이', icon: '🫀', desc: '기본 공격 없음 · 움직이면 매초 점액 웅덩이(반경 2m, 계속 커짐), 안의 생존자 매초 0.07칸(무적 무시) · 스킬: 발밑에 반경 6m 점액 뿌리기 (쿨타임 20초) · 이동 속도 5% 느림' },
-  gravedigger: { name: '파묘자', icon: '⚰️', desc: '삽 2.3m (쿨타임 2초) · 12초마다 맵에 무덤이 생김(최대 10개) · 스킬: 30m 안 가장 가까운 무덤 2개에서 좀비를 꺼냄 (쿨타임 10초) · 좀비·파묘자에게 잡힌 생존자는 좀비가 됨' },
+  gravedigger: { name: '파묘자', icon: '⚰️', desc: '삽 2.3m (쿨타임 2초) · 12초마다 맵에 무덤이 생김(최대 10개) · 스킬: 맵 어디든 가장 가까운 무덤 2개에서 좀비를 꺼냄(거리 무제한) (쿨타임 10초) · 좀비·파묘자에게 잡힌 생존자는 좀비가 됨' },
   palcheok: { name: '팔척귀신', icon: '👒', desc: '키가 커서 담장 너머가 보임 · 주먹 3m (쿨타임 1.3초) · 생존자를 5초까지 들고 다니다 15m 던짐, 다른 생존자를 맞히면 둘 다 1칸 (쿨타임 9초)' },
 });
 
@@ -462,6 +470,7 @@ export const SURVIVOR_CLASS = Object.freeze({
   NINJA: 'ninja',
   ENGINEER: 'engineer',
   MARATHONER: 'marathoner',
+  HACKER: 'hacker',
 });
 
 /** 의사: 5m 안에서 바라본 다친 생존자(없으면 자신)를 한 칸 회복. 다친 사람이 없으면 안 쓰임 */
@@ -471,7 +480,8 @@ export const DOCTOR = Object.freeze({ COOLDOWN: 23, RANGE: 5, HEAL: 1, AIM_HALF_
 export const POLICE = Object.freeze({ COOLDOWN: 24.5, RANGE: 10, SPEED: 30, RADIUS: 0.3, STUN: 4 });
 
 /** 군인: 소총 10발. 0.5초마다 한 발, 총알은 초속 150m로 30m까지(벽에 막힘), 피해 없음.
- *  맞은 술래는 2초 동안 이동 속도 29.74% 감소(다시 맞으면 2초로 초기화). 10발을 다 쓰면 12초 동안 자동 장전(무제한) */
+ *  맞은 술래는 2초 동안 이동 속도 감소: 첫 발 29.74%, 2초 안에 다시 맞을 때마다 2%씩 더(최대 10발분 47.74%).
+ *  맞을 때마다 2초로 초기화되고, 2초 동안 안 맞으면 모두 풀린다. 10발을 다 쓰면 12초 동안 자동 장전(무제한) */
 export const SOLDIER = Object.freeze({
   MAG: 10,
   FIRE_INTERVAL: 0.5,
@@ -481,6 +491,8 @@ export const SOLDIER = Object.freeze({
   RADIUS: 0.2,
   SLOW_FACTOR: 1 - 0.2974,
   SLOW_TIME: 2,
+  STACK_SLOW: 0.02, // 두 번째 발부터 한 발마다 2%씩 더 느려짐
+  MAX_STACKS: 10,
 });
 
 /** 푸드파이터: 체력 +4칸 (보통 7칸, 5인 규칙이면 6칸), 스태미나 최대 10초, 이동 속도 10% 감소 */
@@ -495,14 +507,19 @@ export const ENGINEER = Object.freeze({ COOLDOWN: 13, DURATION: 5, RATE: 0.04, R
 /** 마라토너: 5초 동안 스태미나 무제한(달리기·점프에 쓰지 않음) + 이동 속도 3% 증가(걷기·달리기 모두). 쿨타임 20초(끝난 뒤부터) */
 export const MARATHONER = Object.freeze({ DURATION: 5, COOLDOWN: 20, SPEED_FACTOR: 1.03 });
 
+/** 해커: 7초 동안 지도에 술래 위치 표시 + 화면에 술래 쪽을 가리키는 작은 화살표. 스킬을 쓴 해커만 봄.
+ *  투명한 암살자·땅속 익사자도 표시, 좀비는 표시 안 함. 쿨타임 25초(쓴 순간부터) */
+export const HACKER = Object.freeze({ DURATION: 7, COOLDOWN: 25 });
+
 export const SURVIVOR_CLASS_INFO = Object.freeze({
   doctor: { name: '의사', icon: '🩺', skill: '회복', desc: '5m 안의 생존자(없으면 자신)를 한 칸 회복 · 쿨타임 23초' },
   police: { name: '경찰', icon: '👮', skill: '테이저건', desc: '테이저건 10m · 맞은 술래 4초 스턴 · 쿨타임 24.5초' },
-  soldier: { name: '군인', icon: '🪖', skill: '소총', desc: '소총 10발(0.5초마다, 30m) · 맞은 술래 2초간 이동 속도 -29.74% · 다 쓰면 12초 장전' },
+  soldier: { name: '군인', icon: '🪖', skill: '소총', desc: '소총 10발(0.5초마다, 30m) · 맞은 술래 2초간 이동 속도 -29.74%, 연달아 맞히면 한 발마다 -2%씩 더(최대 10발) · 다 쓰면 12초 장전' },
   foodfighter: { name: '푸드파이터', icon: '🍔', skill: null, desc: '체력 +4칸 (보통 7칸) · 대신 스태미나 10초 · 이동 속도 -10%' },
   ninja: { name: '닌자', icon: '🌀', skill: '분신', desc: '5초 동안 앞으로 걸어가는 분신 소환 · 쿨타임 13초' },
   engineer: { name: '엔지니어', icon: '🔧', skill: '로봇', desc: '발전기에 로봇 부착, 5초간 20% 수리 · 쿨타임 13초' },
   marathoner: { name: '마라토너', icon: '🏃', skill: '스퍼트', desc: '5초 동안 스태미나 무제한 · 이동 속도 +3% · 쿨타임 20초(끝난 뒤부터)' },
+  hacker: { name: '해커', icon: '💻', skill: '해킹', desc: '7초 동안 지도에 술래 위치 표시 + 화면에 술래 방향 화살표 · 쿨타임 25초' },
 });
 
 export const DEFAULT_SURVIVOR_CLASS = SURVIVOR_CLASS.DOCTOR;
@@ -513,7 +530,7 @@ export function validSurvivorClass(c) {
 
 /** 생존자 직업 스킬 쿨타임 (푸드파이터는 패시브). 마라토너는 쓴 순간부터 다시 쓸 수 있을 때까지(효과 5초 + 쿨타임 20초) */
 export function survivorSkillCooldown(cls) {
-  return { doctor: DOCTOR.COOLDOWN, police: POLICE.COOLDOWN, soldier: SOLDIER.FIRE_INTERVAL, ninja: NINJA.COOLDOWN, engineer: ENGINEER.COOLDOWN, marathoner: MARATHONER.DURATION + MARATHONER.COOLDOWN }[cls] ?? 0;
+  return { doctor: DOCTOR.COOLDOWN, police: POLICE.COOLDOWN, soldier: SOLDIER.FIRE_INTERVAL, ninja: NINJA.COOLDOWN, engineer: ENGINEER.COOLDOWN, marathoner: MARATHONER.DURATION + MARATHONER.COOLDOWN, hacker: HACKER.COOLDOWN }[cls] ?? 0;
 }
 
 /** 생존자 최대 체력(칸)과 스태미나(초) */
@@ -571,14 +588,16 @@ export const TRAINING = Object.freeze({
 /**
  * 입체기동 모드 (대기실에서 방장이 고름, 전용 맵).
  * - 맵 400m×400m, 둘레를 높이 50m 거대한 벽이 감싸고, 집은 높이 12~20m (지붕 위에 올라설 수 있음)
- * - 생존자: 직업과 상관없이 입체기동장치. 조준점이 가리키는 벽·집(60m 안)에 와이어를 쏘면 시속 80km로 끝까지 날아가 붙는다.
- *   날아가는 중 다시 누르면 와이어가 풀려 그 속도로 떨어진다. 벽에 붙으면 0.5초 머문 뒤 떨어진다(그 사이 다시 쏠 수 있음).
- *   10m 이상 높이에서 떨어지면 0.5칸
- * - 술래: 1명, 키 25m 거인(집보다 머리 두 개 정도 큼), 체력 20칸, 시속 35km, 집에 막힘.
+ * - 생존자: 직업과 상관없이 입체기동장치. 조준점이 가리키는 벽·집(60m 안)에 와이어를 쏘면 박힌 곳 쪽으로 30m/s²로 당겨진다
+ *   (중력 9.8m/s² 적용, 최고 시속 80km, 원래 속도는 관성으로 이어짐). 박힌 곳에 닿으면 붙는다.
+ *   날아가는 중 다시 누르면 와이어가 풀려 그 속도·방향 그대로 포물선을 그리며 떨어진다(공중에서 다시 쏘면 속도가 이어짐).
+ *   벽에 붙으면 0.5초 머문 뒤 떨어진다(그 사이 다시 쏠 수 있음). 붙은 채 점프하면 지붕이 머리 위 2m 안이면 지붕으로 오르고,
+ *   아니면 바라보는 쪽(벽 반대쪽 반구)으로 8m/s, 위로 6m/s 튕겨 나간다(스태미나 안 씀). 10m 이상 높이에서 떨어지면 0.5칸
+ * - 술래: 1명, 키 25m 거인(집보다 머리 두 개 정도 큼), 체력 10칸, 시속 35km, 집에 막힘.
  *   기본 공격은 잡기(8m 안, 높이 25m까지, 1칸, 쿨타임 1.5초). 직업 스킬은 그대로(사거리·크기 5배).
  *   미치광이 덫은 지붕·땅에 반 크기로, 광대 실은 조준한 벽 높이에서 맞은편 벽·집까지 공중에 친다(걸리면 와이어가 끊겨 떨어짐).
  *   저격수·살덩이는 고를 수 없음
- * - 지붕 위에 10~20초마다 총이 생김(최대 6개). 다가가면 줍고(한 자루만), 한 발로 거인을 맞히면 1칸
+ * - 지붕 위에 10~20초마다 총이 생김(최대 6개). 다가가면 줍고(한 자루만, 쏠 때까지 손에 들고 있음), 한 발로 거인을 맞히면 1칸
  * - 거인 체력이 0이 되면 생존자 승리, 10분이 지나거나 생존자가 모두 잡히면 술래 승리
  */
 export const TITAN = Object.freeze({
@@ -587,7 +606,7 @@ export const TITAN = Object.freeze({
   HOUSE_MIN_H: 12,
   HOUSE_MAX_H: 20,
   MATCH_TIME: 10 * 60,
-  HP: 20,
+  HP: 10,
   HEIGHT: 25,
   RADIUS: 3, // 거인 몸통 반경 (집 사이 큰길로 다닌다)
   EYE_HEIGHT: 23.5,
@@ -599,7 +618,11 @@ export const TITAN = Object.freeze({
   GRAB_DAMAGE: 1,
   SKILL_SCALE: 5, // 직업 스킬 사거리·크기 5배
   WIRE_RANGE: 60,
-  WIRE_SPEED: kmh(80),
+  WIRE_SPEED: kmh(80), // 와이어로 당겨질 때 최고 속도
+  WIRE_ACCEL: 30, // 와이어가 당기는 힘 (m/s², 중력과 함께)
+  WIRE_SIDE_DAMP: 1.5, // 와이어 쪽이 아닌 옆 방향 속도가 줄어드는 정도 (1초에 약 78% 줄어듦)
+  WALL_JUMP_SPEED: 8, // 벽 점프: 벽에서 튕겨 나가는 수평 속도
+  WALL_JUMP_UP: 6, // 벽 점프: 위로 튀는 속도
   STICK_TIME: 0.5,
   STICK_RADIUS: 5, // 와이어가 박힌 지점에서 5m 안의 벽에만 붙는다 (와이어를 끊고 떨어지는 중에도)
   CLIMB_REACH: 2, // 벽에 붙은 채 점프: 지붕이 머리(몸 꼭대기)에서 2m 안이면 지붕 위로 올라선다

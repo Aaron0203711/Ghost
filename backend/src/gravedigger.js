@@ -2,7 +2,7 @@
 // 좀비는 AI로 시속 10km로 돌아다니다 시야(20m, 정면 120°)에 생존자가 보이면 쫓아가 때린다(1.5m, 1.5초, 1칸).
 // 좀비나 파묘자에게 잡힌 생존자는 그 자리에서 좀비가 된다. 판정은 모두 서버가 한다.
 
-import { RULES, ROLE, STATUS, HUNTER_CLASS, GRAVEDIGGER, SOLDIER } from '../../shared/constants.js';
+import { RULES, ROLE, STATUS, HUNTER_CLASS, GRAVEDIGGER, rifleSlowFactor } from '../../shared/constants.js';
 import { reachableCells } from './mapgen.js';
 import { isCarriedOrThrown } from './palcheok.js';
 import { removeClone } from './survivors.js';
@@ -60,7 +60,7 @@ export function spawnZombie(game, ownerId, x, z, from = null) {
   return zb;
 }
 
-/** 스킬: 30m 안의 가장 가까운 무덤 최대 2개를 파헤쳐 좀비를 꺼낸다. 무덤이 없으면 쓰이지 않음 (쿨타임 없음) */
+/** 스킬: 거리와 상관없이 가장 가까운 무덤 최대 2개를 파헤쳐 좀비를 꺼낸다. 무덤이 없으면 쓰이지 않음 (쿨타임 없음) */
 export function skillGravedigger(game, p) {
   const near = game.graves
     .map((g) => ({ g, d: Math.hypot(g.x - p.x, g.z - p.z) }))
@@ -184,7 +184,7 @@ function zombieAttack(game, zb) {
 
 function stepZombie(game, zb, dt) {
   if (game.time < zb.stunUntil) return; // 테이저건: 이동·공격 불가
-  const speed = GRAVEDIGGER.ZOMBIE_SPEED * (game.time < zb.rifleSlowUntil ? SOLDIER.SLOW_FACTOR : 1);
+  const speed = GRAVEDIGGER.ZOMBIE_SPEED * (game.time < zb.rifleSlowUntil ? rifleSlowFactor(zb.rifleStacks || 1) : 1);
   const move = speed * dt;
 
   // 쫓던 대상이 아직 시야 안이면 계속, 아니면 새로 찾는다

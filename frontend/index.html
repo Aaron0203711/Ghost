@@ -189,6 +189,8 @@
           </div>
           <div id="hud-feed"></div>
           <div id="crosshair"></div>
+          <!-- 해커: 해킹 중 술래 쪽을 가리키는 화살표 -->
+          <div id="hack-hud" class="hidden"><div class="arrows"></div><div class="t"></div></div>
           <div id="hud-center"></div>
           <div id="hud-stun" class="hidden"></div>
           <div id="hud-exit" class="hidden">
@@ -211,7 +213,7 @@
           <!-- 생존자 지도 (보는 동안에도 아래 조작 버튼은 그대로 쓸 수 있음) -->
           <div id="map-overlay" class="hidden">
             <canvas id="map-canvas" width="600" height="600"></canvas>
-            <p class="map-legend"><span class="me">▲ 나</span><span class="gen">💡 찾은 발전기</span><span class="x">✖ 잡힌 곳</span><span class="ex">● 탈출구</span></p>
+            <p class="map-legend"><span class="me">▲ 나</span><span class="gen">💡 찾은 발전기</span><span class="x">✖ 잡힌 곳</span><span class="ex">● 탈출구</span><span class="hk hidden" id="map-legend-hack">👹 술래(해킹)</span></p>
           </div>
           <div id="joy"><div id="joy-knob"></div></div>
           <div id="btn-main" class="ctl-btn main"><span class="ico"></span><span class="lbl"></span></div>

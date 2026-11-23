@@ -55,7 +55,7 @@ import {
   stepDashes,
 } from './abilities.js';
 import { throwBall, stepBalls, placeThread, stepThreads, stepHomingTraps, distToSegment } from './clown.js';
-import { useSurvivorSkill, stepTasers, stepRifles, stepClones, stepRobots, removeClone } from './survivors.js';
+import { useSurvivorSkill, stepTasers, stepRifles, stepClones, stepRobots, removeClone, hackView } from './survivors.js';
 import { generateMap, planMatch, generatorBox } from './mapgen.js';
 
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -178,6 +178,8 @@ export class Game {
         revealUntil: 0, // 광대 실에 걸려 몸이 빛나는 동안
         sskillReadyAt: 0, // 생존자 직업 스킬 쿨타임
         rifleSlowUntil: 0, // 술래: 군인 소총에 맞아 느려진 동안
+        rifleStacks: 0, // 술래: 소총 감속 겹 수 (첫 발 29.74%, 한 발마다 2% 더)
+        hackUntil: 0, // 해커: 술래 위치가 보이는 동안
         slimeTimer: 0, // 살덩이: 움직인 시간 (1초마다 웅덩이)
         lastMovedAt: -1, // 마지막으로 위치가 바뀐 시각
         slimeNextAt: 0, // 생존자: 다음 점액 피해를 받을 수 있는 시각
@@ -540,7 +542,7 @@ export class Game {
 
   /** 생존자에게 피해. 맞으면 1.5초 무적(invuln: false면 무적 없음), 체력이 다 닳으면 잡힘. 2인 규칙이면 모든 피해 절반 */
   damage(s, byId, amount, extra = {}, { invuln = true, raw = false } = {}) {
-    if (!raw) amount *= this.rules.damageFactor ?? 1; // raw: 술래가 준 피해가 아님 (입체기동 낙하 피해)
+    if (!raw) amount *= this.rules.damageFactor ?? 1; // raw: 배율을 받지 않음 (입체기동 낙하 피해, 살덩이 점액)
     // 0.2칸 같은 소수 피해가 쌓여도 오차가 남지 않도록
     s.hits = Math.min(s.maxHits, Math.round((s.hits + amount) * 1e6) / 1e6); // 광대 공은 0.75칸
     if (invuln) s.invulnUntil = this.time + RULES.HIT_INVULNERABLE;
@@ -759,7 +761,7 @@ export class Game {
         slowed: this.time < p.slowUntil,
         wallSlowed: this.time < p.wallSlowUntil,
         disguised: !!p.disguiseAs,
-        rifleSlowed: p.role === ROLE.HUNTER && this.time < p.rifleSlowUntil,
+        rifleStacks: p.role === ROLE.HUNTER && this.time < p.rifleSlowUntil ? p.rifleStacks || 1 : 0,
         titan: this.titan,
         boosted: this.isBoosted(p),
         slowFactor: slow.factor,
@@ -1079,6 +1081,7 @@ export class Game {
         disguised: me.disguiseAs ? 1 : 0,
         sskillLeft: r2(Math.max(0, me.sskillReadyAt - this.time)), // 생존자 직업 스킬 쿨타임
         rifleSlow: r2(Math.max(0, me.rifleSlowUntil - this.time)), // 술래: 군인 소총에 맞아 느려진 남은 시간
+        rifleStacks: this.time < me.rifleSlowUntil ? me.rifleStacks || 1 : 0, // 술래: 소총 감속 겹 수
         ...(this.isBoosted(me) ? { boost: r2(me.boostUntil - this.time) } : {}), // 마라토너 스퍼트 남은 시간
         ...(me.scls === 'soldier' ? { ammo: me.ammo, reloadLeft: r2(Math.max(0, me.reloadUntil - this.time)) } : {}),
         ...(me.carrying ? { carrying: me.carrying, carryLeft: r2(Math.max(0, me.carryUntil - this.time)) } : {}), // 팔척귀신
@@ -1088,6 +1091,8 @@ export class Game {
         snap.me.slow = sl.factor; // 감속 배율 (1 = 보통)
         snap.me.noRun = sl.noRun ? 1 : 0;
         snap.me.slowLeft = r2(sl.left);
+        const hk = hackView(this, me); // 해커: 해킹 중이면 술래 위치
+        if (hk) snap.me.hack = hk;
       }
       // 생존자 지도 정보 (술래는 지도를 볼 수 없으므로 보내지 않는다)
       if (me.role === ROLE.SURVIVOR) {

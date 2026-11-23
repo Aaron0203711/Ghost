@@ -1,5 +1,6 @@
 // 생존자 지도: 맵을 위에서 본 모습. 다른 생존자·발전기는 숨기고,
 // 내 위치와 방향, 생존자가 찾은 발전기, 생존자가 잡힌 자리(X), 열린 탈출구만 표시한다.
+// 해커가 해킹 중이면 술래 위치(빨간 점)도 표시한다.
 
 const SIZE = 600; // 캔버스 해상도 (px)
 
@@ -22,6 +23,7 @@ export class MiniMap {
     this.found = new Set();
     this.deaths = [];
     this.exit = null;
+    this.hunters = null; // 해커: 해킹 중인 술래 위치 [{id,x,z}]
   }
 
   px(x) {
@@ -160,6 +162,31 @@ export class MiniMap {
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.fillText('출', x, y + 1);
+    }
+
+    // 해커: 해킹 중인 술래 위치
+    if (this.hunters) {
+      const pulse = 1 + Math.sin(performance.now() / 160) * 0.15;
+      for (const h of this.hunters) {
+        const x = this.px(h.x);
+        const y = this.py(h.z);
+        g.beginPath();
+        g.arc(x, y, 22 * pulse, 0, Math.PI * 2);
+        g.fillStyle = 'rgba(255,40,40,0.25)';
+        g.fill();
+        g.beginPath();
+        g.arc(x, y, 11, 0, Math.PI * 2);
+        g.fillStyle = '#ff3030';
+        g.fill();
+        g.lineWidth = 3;
+        g.strokeStyle = '#111';
+        g.stroke();
+        g.fillStyle = '#111';
+        g.font = '15px system-ui, sans-serif';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText('👹', x, y + 1);
+      }
     }
 
     // 내 위치와 바라보는 방향 (위 = 북쪽, -z)

@@ -1,4 +1,4 @@
-// 입체기동 이벤트 모드: 전용 맵, 와이어·벽에 붙기·낙하 피해, 거인(체력 20칸) 잡기, 지붕 위 총, 승패, 방 모드 선택
+// 입체기동 이벤트 모드: 전용 맵, 와이어(물리·관성)·벽에 붙기·벽 점프·낙하 피해, 거인(체력 10칸) 잡기, 지붕 위 총, 승패, 방 모드 선택
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../src/game.js';
@@ -59,11 +59,11 @@ test('전용 맵: 400m, 둘레 50m 벽, 집 12~20m, 시계탑', () => {
   assert.equal(world.supportAt(spot.x, spot.z), spot.y, '총은 지붕 위');
 });
 
-test('모드 규칙: 술래 1명(체력 20칸), 발전기 없음, 10분, 거인 속도 70km/h, 눈높이 23.5m', () => {
+test('모드 규칙: 술래 1명(체력 10칸), 발전기 없음, 10분, 거인 속도 70km/h, 눈높이 23.5m', () => {
   const { game, p } = makeGame({ n: 7 });
   const hunters = [...game.players.values()].filter((q) => q.role === ROLE.HUNTER);
   assert.equal(hunters.length, 1);
-  assert.equal(p('p1').maxHits, 20);
+  assert.equal(p('p1').maxHits, 10);
   assert.equal(game.gens.length, 0);
   assert.equal(game.matchTime, 600);
   assert.ok(Math.abs(speedFor(ROLE.HUNTER, false, { titan: true }) * 3.6 - 70) < 1e-6);
@@ -79,7 +79,7 @@ test('살덩이를 골라도 입체기동 모드에서는 쓸 수 없다', () =>
   assert.notEqual(p('p1').cls, 'flesh');
 });
 
-test('와이어: 벽에 쏘면 시속 80km로 날아가 붙고, 0.5초 뒤 떨어진다. 10m 이상이면 0.5칸', () => {
+test('와이어: 벽에 쏘면 점점 빨라지며(최고 시속 80km) 날아가 붙고, 0.5초 뒤 떨어진다. 10m 이상이면 0.5칸', () => {
   const { game, p, ev } = makeGame();
   const s = p('p2');
   const { b, x, z } = houseAndSpot(game, 12);
@@ -92,8 +92,17 @@ test('와이어: 벽에 쏘면 시속 80km로 날아가 붙고, 0.5초 뒤 떨�
   game.handleWire('p2', aim);
   assert.equal(s.air, 'fly');
   assert.equal(ev('wire').length, 1);
-  const dist = Math.hypot(target.x - x, target.y - 1.1 - 0, target.z - z);
-  run(game, dist / TITAN.WIRE_SPEED + 0.15);
+  // 처음에는 멈춰 있다가 당겨지며 빨라진다 (최고 시속 80km)
+  game.tick(DT);
+  const v1 = Math.hypot(s.vx, s.vy, s.vz);
+  assert.ok(v1 > 0 && v1 < 3, `처음엔 느림 ${v1}`);
+  let vmax = 0;
+  for (let i = 0; i < 80 && s.air === 'fly'; i++) {
+    game.tick(DT);
+    vmax = Math.max(vmax, Math.hypot(s.vx, s.vy, s.vz));
+  }
+  assert.ok(vmax <= TITAN.WIRE_SPEED + 1e-6, '최고 속도');
+  assert.ok(vmax > 15, `빨라짐 ${vmax}`);
   assert.equal(s.air, 'stick', '벽에 붙음');
   assert.ok(s.y > 9, `높이 ${s.y}`);
   const yStick = s.y;
@@ -205,9 +214,10 @@ test('와이어: 다른 집 벽에 부딪히면 붙지 않고 떨어진다, 끊�
   Object.assign(s, { x, z, y: 0 });
   const target = { x: b.x, y: 8, z: b.z + b.d / 2 };
   game.handleWire('p2', toward({ x, y: RULES.EYE_HEIGHT, z }, target));
-  run(game, 0.2);
+  run(game, 0.7);
   game.handleWire('p2', {});
   assert.equal(s.air, 'fall');
+  assert.ok(Math.hypot(s.vx, s.vz) > 10, '날아가던 속도(관성) 그대로');
   let stuck = false;
   for (let i = 0; i < 40 && !stuck; i++) {
     game.tick(DT);
@@ -222,25 +232,36 @@ test('와이어: 다른 집 벽에 부딪히면 붙지 않고 떨어진다, 끊�
   assert.notEqual(s.air, 'stick');
   // 날아가는 중 와이어 박힌 곳에서 먼 벽에 부딪혀도 안 붙는다
   run(game, 4);
-  Object.assign(s, { x, z: b.z + b.d / 2 + 1.5, y: 8, air: 'fly', dest: { x, y: 8, z: b.z - 50, top: false }, lastWire: { x, y: 9, z: b.z - 50 } });
+  Object.assign(s, { x, z: b.z + b.d / 2 + 1.5, y: 8, air: 'fly', vx: 0, vy: 0, vz: -20, dest: { x, y: 8, z: b.z - 50, top: false }, lastWire: { x, y: 9, z: b.z - 50 } });
   game.tick(DT);
   game.tick(DT);
   assert.equal(s.air, 'fall', '다른 벽에 부딪혀 떨어짐');
   assert.ok(ev('wireOff').length >= 2);
 });
 
-test('벽에 붙은 채 점프: 지붕이 머리에서 2m 안이면 지붕 위로 올라선다', () => {
+test('벽에 붙은 채 점프: 지붕이 머리에서 2m 안이면 지붕 위로, 아니면 벽 반대쪽으로 튕겨 나간다', () => {
   const { game, p, ev } = makeGame();
   const s = p('p2');
   const { b } = houseAndSpot(game, 12);
   p('p1').x = 150;
   const wallZ = b.z + b.d / 2 + R0 + 0.05;
-  // 머리(발 + 1.7m)에서 지붕까지 3m: 못 올라감
-  Object.assign(s, { x: b.x, z: wallZ, y: b.h - 1.7 - 3, air: 'stick', stickUntil: game.time + 5, stickDir: { x: 0, z: -1 } });
+  // 머리(발 + 1.7m)에서 지붕까지 3m: 못 올라가고 벽 점프. 벽(-z) 쪽을 보고 있으면 벽 반대쪽(+z)으로 튕긴다
+  Object.assign(s, { x: b.x, z: wallZ, y: b.h - 1.7 - 3, air: 'stick', stickUntil: game.time + 5, stickDir: { x: 0, z: -1 }, yaw: 0 });
   game.handleJump('p2');
-  assert.equal(s.air, 'stick');
+  assert.equal(s.air, 'fall');
+  assert.equal(ev('wallJump').length, 1);
+  assert.ok(Math.abs(s.vz - TITAN.WALL_JUMP_SPEED) < 1e-6 && Math.abs(s.vx) < 1e-6, `벽 반대쪽 ${s.vx},${s.vz}`);
+  assert.equal(s.vy, TITAN.WALL_JUMP_UP);
+  const y0 = s.y;
+  run(game, 0.3);
+  assert.ok(s.y > y0 && s.z > wallZ + 1, '위로 솟으며 벽에서 멀어짐');
+  // 비스듬히(오른쪽 앞) 보고 있으면 그 방향으로 (벽 쪽 성분은 반대로)
+  Object.assign(s, { x: b.x, z: wallZ, y: b.h - 1.7 - 3, air: 'stick', stickUntil: game.time + 5, stickDir: { x: 0, z: -1 }, yaw: -Math.PI / 4 });
+  game.handleJump('p2');
+  assert.ok(s.vx > 1 && s.vz > 1, `비스듬히 ${s.vx},${s.vz}`);
+  assert.ok(Math.abs(Math.hypot(s.vx, s.vz) - TITAN.WALL_JUMP_SPEED) < 1e-6);
   // 머리에서 지붕까지 1.5m: 올라감
-  Object.assign(s, { y: b.h - 1.7 - 1.5 });
+  Object.assign(s, { x: b.x, z: wallZ, y: b.h - 1.7 - 1.5, air: 'stick', stickUntil: game.time + 5, stickDir: { x: 0, z: -1 }, vx: 0, vy: 0, vz: 0 });
   game.handleJump('p2');
   assert.equal(s.air, null);
   assert.equal(s.y, b.h);

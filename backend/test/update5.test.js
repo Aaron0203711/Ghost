@@ -126,7 +126,7 @@ test('파묘자: 12초마다 무덤이 하나씩 생기고 최대 10개', () => 
   assert.equal(game.snapshotFor('p2').graves.length, GRAVEDIGGER.GRAVE_MAX);
 });
 
-test('파묘자 스킬: 30m 안 가장 가까운 무덤 2개에서 좀비, 무덤이 없으면 쿨타임 안 돎', () => {
+test('파묘자 스킬: 거리 무제한으로 가장 가까운 무덤 2개에서 좀비, 무덤이 없으면 쿨타임 안 돎', () => {
   const { game, p, ev } = makeGame();
   const h = p('p1');
   game.handleSkill('p1', { yaw: 0 });
@@ -143,12 +143,13 @@ test('파묘자 스킬: 30m 안 가장 가까운 무덤 2개에서 좀비, 무�
   assert.equal(game.zombies.length, 2);
   assert.deepEqual(game.graves.map((g) => g.id).sort(), [92, 94]);
   assert.ok(Math.abs(h.skillReadyAt - (game.time + 10)) < 1e-9, '쿨타임 10초');
-  // 30m 밖 무덤은 안 파짐
-  game.graves = [{ id: 95, owner: 'p1', x: h.x + 31, z: h.z, rot: 0 }];
+  // 아주 먼 무덤도 파진다 (범위 무제한)
+  game.graves = [{ id: 95, owner: 'p1', x: h.x + 300, z: h.z, rot: 0 }];
   h.skillReadyAt = 0;
   game.handleSkill('p1', { yaw: 0 });
-  assert.equal(game.zombies.length, 2);
-  assert.equal(ev('digFail').length, 2);
+  assert.equal(game.zombies.length, 3);
+  assert.equal(ev('digFail').length, 1);
+  assert.equal(game.graves.length, 0);
 });
 
 test('무덤은 맵 안 빈 곳에 생긴다', () => {

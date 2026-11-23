@@ -693,6 +693,7 @@ const SURVIVOR_CLASS_SPECS = {
   ninja: { top: 'jacket', topColor: '#1b1b22', pants: '#1b1b22', shoes: '#111', hairStyle: 'none' },
   engineer: { top: 'jacket', topColor: '#e3802a', pants: '#c86a1e', shoes: '#4a3420', hairStyle: 'short' },
   marathoner: { top: 'tshirt', topColor: '#1fa3c9', pants: '#1c2233', shoes: '#f45b2a' },
+  hacker: { top: 'jacket', topColor: '#2b2f36', pants: '#1d2430', shoes: '#2a2a2a' },
 };
 
 export function survivorSpec(scls, look) {
@@ -798,6 +799,28 @@ export function dressSurvivor(scls, h) {
       root.add(mesh(new THREE.BoxGeometry(0.16, 0.12, 0.01), cloth('#f4f4f4'), 0, 1.22, -0.135));
       for (const [x, w] of [[-0.035, 0.02], [0.03, 0.04]]) root.add(mesh(new THREE.BoxGeometry(w, 0.06, 0.012), solid('#222'), x, 1.22, -0.142));
       h.parts.handL.add(mesh(new THREE.BoxGeometry(0.05, 0.03, 0.05), solid('#222', 0.4), 0, 0.03, 0));
+      break;
+    }
+    case 'hacker': {
+      // 초록 렌즈 안경, 헤드셋, 등에 멘 노트북 가방, 손에 든 작은 노트북
+      const frame = solid('#111', 0.4);
+      const lens = solid('#3dff7a', 0.2, 0.3);
+      for (const s of [-1, 1]) {
+        head.add(mesh(new THREE.BoxGeometry(0.05, 0.03, 0.012), frame, 0.042 * s, 0.03, -0.112));
+        head.add(mesh(new THREE.BoxGeometry(0.04, 0.02, 0.006), lens, 0.042 * s, 0.03, -0.12));
+        head.add(mesh(new THREE.BoxGeometry(0.02, 0.05, 0.05), solid('#222', 0.4), 0.115 * s, 0.02, 0));
+      }
+      head.add(mesh(new THREE.BoxGeometry(0.02, 0.012, 0.012), frame, 0, 0.03, -0.114));
+      const band = mesh(new THREE.TorusGeometry(0.12, 0.008, 4, 20, Math.PI), solid('#222', 0.4), 0, 0.04, 0);
+      head.add(band);
+      root.add(mesh(new THREE.BoxGeometry(0.3, 0.34, 0.06), cloth('#3a3f48'), 0, 1.15, 0.16));
+      const laptop = new THREE.Group();
+      laptop.add(mesh(new THREE.BoxGeometry(0.16, 0.012, 0.11), solid('#9aa3ad', 0.3, 0.6), 0, 0, 0));
+      const screen = mesh(new THREE.BoxGeometry(0.16, 0.1, 0.008), solid('#0d1a12', 0.3), 0, 0.05, 0.055);
+      screen.rotation.x = -0.3;
+      laptop.add(screen);
+      laptop.position.set(0, -0.05, -0.04);
+      h.parts.handL.add(laptop);
       break;
     }
     case 'engineer': {

@@ -21,6 +21,7 @@ import {
   CLOWN,
   POLICE,
   SOLDIER,
+  rifleSlowFactor,
   SYNERGY_INFO,
   SURVIVOR_CLASS_INFO,
   trapChargesFor,
@@ -112,6 +113,8 @@ export class GameSession {
     this.zombieAvatars = new Map(); // 좀비 id → 아바타
     this.groanT = 0;
     this.rifleSlowLeft = 0; // 술래: 군인 소총에 맞아 느려진 남은 시간
+    this.rifleStacks = 0; // 술래: 소총 감속 겹 수 (첫 발 29.74%, 한 발마다 2% 더)
+    this.hack = null; // 해커: 해킹 중이면 { left, hunters: [{id,x,z}] }
     this.carrying = null; // 팔척귀신: 들고 있는 생존자 id
     this.carryLeft = 0;
     this.carriedBy = null; // 생존자: 나를 들고 있는 팔척귀신
@@ -135,6 +138,7 @@ export class GameSession {
     this.sskillLeft = 0;
     this.isSoldier = this.scls === 'soldier';
     this.isMarathoner = this.scls === 'marathoner';
+    this.isHacker = this.scls === 'hacker';
     this.boostLeft = 0; // 마라토너 스퍼트 남은 시간
     this.ammo = SOLDIER.MAG; // 군인 소총 남은 탄
     this.reloadLeft = 0;
@@ -463,7 +467,7 @@ export class GameSession {
     $('cd-main').querySelector('.ico').textContent = labels.main[0];
     $('cd-action').querySelector('.ico').textContent = labels.action[0];
     // 생존자 직업 스킬 버튼 (수리 왼쪽, PC는 Q)
-    const sk = { doctor: '💉', police: '⚡', soldier: '🔫', ninja: '👥', engineer: '🤖', marathoner: '🏃' }[this.scls] || '';
+    const sk = { doctor: '💉', police: '⚡', soldier: '🔫', ninja: '👥', engineer: '🤖', marathoner: '🏃', hacker: '💻' }[this.scls] || '';
     $('btn-sskill').querySelector('.ico').textContent = sk;
     $('btn-sskill').querySelector('.lbl').textContent = sinfo?.skill || '';
     $('btn-sskill').classList.toggle('passive', !this.hasSSkill);
@@ -479,7 +483,7 @@ export class GameSession {
           : this.isFlesh
             ? '기본 공격 없음 · E 발밑에 반경 6m 점액 뿌리기'
             : this.isGravedigger
-              ? '좌클릭 삽 · E 30m 안 무덤 2개에서 좀비 꺼내기'
+              ? '좌클릭 삽 · E 가장 가까운 무덤 2개에서 좀비 꺼내기'
             : this.isSkin
               ? '좌클릭 공격 · E 변장 · 변장 중 Shift 달리기'
               : '좌클릭 공격 · E 스킬';
@@ -736,7 +740,7 @@ export class GameSession {
     else if (this.isSprinter) sfx.dashCharge();
     else if (this.isFlesh) this.skillLeft = this.skillCooldown;
     else if (this.isGravedigger) {
-      // 30m 안에 무덤이 없으면 서버가 알려 주고 쿨타임을 되돌린다
+      // 맵에 무덤이 없으면 서버가 알려 주고 쿨타임을 되돌린다
       this.skillLeft = this.skillCooldown;
       this.viewBat?.playSwing();
     }
@@ -998,7 +1002,11 @@ export class GameSession {
         this.slowFactor = s.me.slow ?? 1;
         this.noRun = !!s.me.noRun;
       }
-      if (this.isHunter) this.rifleSlowLeft = s.me.rifleSlow ?? 0;
+      if (this.isHunter) {
+        this.rifleSlowLeft = s.me.rifleSlow ?? 0;
+        this.rifleStacks = s.me.rifleStacks ?? 0;
+      }
+      if (this.isHacker) this.setHack(s.me.hack || null);
       if (this.isSoldier && s.me.ammo != null && !fresh(this.lastSSkillAt)) {
         this.ammo = s.me.ammo;
         this.reloadLeft = s.me.reloadLeft ?? 0;
@@ -1629,9 +1637,11 @@ export class GameSession {
           this.effects.push(makeImpact(this.scene, new THREE.Vector3(e.x, 1.2, e.z), '#ffb347'));
           if (e.hit === this.myId) {
             this.rifleSlowLeft = SOLDIER.SLOW_TIME;
+            this.rifleStacks = e.n || 1;
             this.flash('stun');
             this.shake = Math.max(this.shake, 0.15);
-            this.centerMsg(`🔫 소총에 맞았다! ${SOLDIER.SLOW_TIME}초간 느려진다`, 1.2);
+            const pct = ((1 - rifleSlowFactor(this.rifleStacks)) * 100).toFixed(1);
+            this.centerMsg(`🔫 소총에 맞았다! ${SOLDIER.SLOW_TIME}초간 ${pct}% 느려진다${this.rifleStacks > 1 ? ` (${this.rifleStacks}겹)` : ''}`, 1.2);
           } else if (e.id === this.myId) {
             this.hitMarker();
             sfx.hit(0.35);
@@ -1676,7 +1686,7 @@ export class GameSession {
       case 'digFail':
         this.skillLeft = 0;
         this.lastSkillAt = 0;
-        this.centerMsg(`⚰️ ${GRAVEDIGGER.DIG_RANGE}m 안에 무덤이 없어요`, 1.5);
+        this.centerMsg('⚰️ 맵에 무덤이 없어요', 1.5);
         break;
       case 'zswing': {
         const a = this.zombieAvatars.get(e.zid);
@@ -1687,6 +1697,13 @@ export class GameSession {
         }
         break;
       }
+      // ───── 해커 ─────
+      case 'hack':
+        if (me) {
+          sfx.hack();
+          this.centerMsg(`💻 해킹 성공! ${e.time}초 동안 지도와 화면 화살표로 술래 위치가 보인다`, 1.8);
+        }
+        break;
       // ───── 마라토너 ─────
       case 'sprint':
         if (me) {
@@ -1794,6 +1811,46 @@ export class GameSession {
       this.tracers.delete(e.bid);
     }
     if (!e.out) this.effects.push(makeImpact(this.scene, p, e.hit ? '#ff5a4a' : '#fff2c0'));
+  }
+
+  /** 해커: 서버가 보낸 해킹 정보 (해킹 중이 아니면 null) */
+  setHack(h) {
+    this.hack = h ? { left: h.left, hunters: h.hunters || [] } : null;
+    if (this.minimap) this.minimap.hunters = this.hack ? this.hack.hunters : null;
+    $('map-legend-hack')?.classList.toggle('hidden', !this.hack);
+  }
+
+  /** 해커: 화면 가운데 둘레에 술래 쪽을 가리키는 작은 화살표, 위쪽에 남은 시간 */
+  updateHackHud(dt) {
+    const box = $('hack-hud');
+    if (!box) return;
+    if (this.hack) this.hack.left = Math.max(0, this.hack.left - dt);
+    const on = !!this.hack && this.hack.left > 0 && this.status === STATUS.ALIVE && !this.cinematic;
+    box.classList.toggle('hidden', !on);
+    if (!on) {
+      if (this.hack && this.hack.left <= 0) this.setHack(null);
+      return;
+    }
+    const list = this.hack.hunters;
+    const arrows = box.querySelector('.arrows');
+    while (arrows.children.length < list.length) {
+      const el = document.createElement('i');
+      el.className = 'hack-arrow';
+      arrows.appendChild(el);
+    }
+    while (arrows.children.length > list.length) arrows.lastChild.remove();
+    const fx = -Math.sin(this.yaw);
+    const fz = -Math.cos(this.yaw);
+    const rx = Math.cos(this.yaw);
+    const rz = -Math.sin(this.yaw);
+    list.forEach((h, i) => {
+      const dx = h.x - this.pos.x;
+      const dz = h.z - this.pos.z;
+      // 0 = 정면(화면 위쪽), 시계 방향으로 +
+      const ang = Math.atan2(dx * rx + dz * rz, dx * fx + dz * fz);
+      arrows.children[i].style.transform = `rotate(${ang}rad) translateY(calc(-1 * var(--hack-r)))`;
+    });
+    box.querySelector('.t').textContent = `💻 해킹 ${this.hack.left.toFixed(1)}s`;
   }
 
   toggleMap(force) {
@@ -1947,7 +2004,7 @@ export class GameSession {
         slowed: this.isAssassin && this.slowLeft > 0,
         wallSlowed: this.isGhost && this.wallSlowLeft > 0,
         disguised: this.disguised,
-        rifleSlowed: this.isHunter && this.rifleSlowLeft > 0,
+        rifleStacks: this.isHunter && this.rifleSlowLeft > 0 ? this.rifleStacks || 1 : 0,
         titan: this.titan,
         boosted,
         slowFactor: this.isHunter ? 1 : this.slowFactor,
@@ -2029,6 +2086,7 @@ export class GameSession {
     this.titanFx?.update(dt);
     this.updateCamera(dt);
     this.updateHud(dt);
+    this.updateHackHud(dt);
     if (this.mapOpen) this.drawMap();
   }
 
@@ -2594,6 +2652,10 @@ export class GameSession {
 
   sfxWire() {
     sfx.threadTwang?.();
+  }
+
+  sfxJump() {
+    sfx.jump();
   }
 
   dispose() {

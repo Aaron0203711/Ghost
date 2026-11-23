@@ -233,6 +233,10 @@ export const sfx = {
     tone({ freq: 60, to: 140, dur: 0.7, type: 'sawtooth', vol: 0.16 * vol });
     noiseBurst(0.5, 0.3 * vol, 280);
   },
+  hack: () => {
+    // 삐빅 하는 전자음 세 번
+    [0, 0.08, 0.16].forEach((d, i) => setTimeout(() => tone({ freq: 900 + i * 300, dur: 0.06, type: 'square', vol: 0.06 }), d * 1000));
+  },
   sprint: () => {
     tone({ freq: 400, to: 900, dur: 0.25, type: 'triangle', vol: 0.12 });
     noiseBurst(0.3, 0.15, 1800);

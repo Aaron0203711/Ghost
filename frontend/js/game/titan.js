@@ -5,7 +5,7 @@ import { TITAN } from '@shared/constants.js';
 import { Batch, place, texturedBox, groundPlane, lambert } from './world.js';
 import * as T from './textures.js';
 import { reflect } from './reflect.js';
-import { Avatar, makeRifle, Tracer, makeImpact } from './models.js';
+import { Avatar, makeRifle, Tracer, makeImpact, RifleViewModel } from './models.js';
 
 export const TITAN_FOG = { color: '#9c8f8a', near: 70, far: 330 };
 
@@ -47,14 +47,8 @@ export function buildTitanWorld(scene, map) {
         const y = (b.h / floors) * f;
         B.wood.add(place(new THREE.BoxGeometry(b.w + 0.12, 0.28, b.d + 0.12), b.x, y, b.z), '#5b3d2a');
       }
-      // 평평한 지붕 + 낮은 난간 + 굴뚝
+      // 평평한 지붕(난간 없음) + 굴뚝
       B.roof.add(place(new THREE.BoxGeometry(b.w + 0.5, 0.35, b.d + 0.5), b.x, b.h - 0.16, b.z), b.roof || '#7a4a35');
-      const t = 0.3;
-      const ph = 0.45;
-      B.roof.add(place(new THREE.BoxGeometry(b.w + 0.5, ph, t), b.x, b.h + ph / 2 + 0.2, b.z - b.d / 2 - 0.1), b.roof || '#7a4a35');
-      B.roof.add(place(new THREE.BoxGeometry(b.w + 0.5, ph, t), b.x, b.h + ph / 2 + 0.2, b.z + b.d / 2 + 0.1), b.roof || '#7a4a35');
-      B.roof.add(place(new THREE.BoxGeometry(t, ph, b.d + 0.5), b.x - b.w / 2 - 0.1, b.h + ph / 2 + 0.2, b.z), b.roof || '#7a4a35');
-      B.roof.add(place(new THREE.BoxGeometry(t, ph, b.d + 0.5), b.x + b.w / 2 + 0.1, b.h + ph / 2 + 0.2, b.z), b.roof || '#7a4a35');
       const cx = b.x + (((b.x * 7.3 + b.z * 3.1) % 1) - 0.5) * b.w * 0.5;
       const cz = b.z + (((b.x * 2.7 + b.z * 5.9) % 1) - 0.5) * b.d * 0.5;
       B.plain.add(place(new THREE.BoxGeometry(1.1, 1.8, 1.1), cx, b.h + 0.9, cz), '#7d6656');
@@ -186,6 +180,8 @@ export class TitanFx {
     this.hunterHp = 0;
     this.hunterMax = TITAN.HP;
     this.hasGun = false;
+    this.viewGun = null; // 1인칭: 주운 총 (쏠 때까지 손에 듦)
+    this.heldGuns = new Map(); // 다른 생존자 손에 든 총: 플레이어 id → 모델
     for (const g of start.guns || []) this.addGun(g);
     $('titan-hud').classList.remove('hidden');
     this.renderHp();
@@ -234,6 +230,7 @@ export class TitanFx {
         this.hasGun = !!p.gun;
         this.renderGun();
       }
+      if (p.id !== this.s.myId) this.setHeldGun(p.id, !!p.gun && p.st === 'alive');
     }
   }
 
@@ -259,7 +256,7 @@ export class TitanFx {
         this.dropWire(e.id);
         break;
       case 'stick':
-        if (e.id === s.myId) s.centerMsg('🪝 벽에 붙었다! 0.5초 안에 다시 쏘거나 점프로 지붕에 오르세요', 0.9);
+        if (e.id === s.myId) s.centerMsg('🪝 벽에 붙었다! 0.5초 안에 다시 쏘거나 점프(지붕이 가까우면 오르기, 아니면 벽 점프)', 0.9);
         break;
       case 'land':
         this.dropWire(e.id);
@@ -333,6 +330,10 @@ export class TitanFx {
       case 'climb':
         if (e.id === s.myId) s.centerMsg('🧗 지붕 위로 올라섰다!', 0.9);
         break;
+      case 'wallJump':
+        this.dropWire(e.id);
+        if (e.id === s.myId) s.sfxJump?.();
+        break;
       default:
         break;
     }
@@ -354,9 +355,35 @@ export class TitanFx {
     const isSurvivor = this.s.role !== 'hunter';
     $('titan-gun').classList.toggle('hidden', !isSurvivor || !this.hasGun);
     $('btn-tgun')?.classList.toggle('hidden', !isSurvivor || !this.hasGun);
+    // 1인칭: 주운 총을 쏠 때까지 오른손에 들고 있다
+    if (isSurvivor && this.hasGun && !this.viewGun) this.viewGun = new RifleViewModel(this.s.camera);
+    if (this.viewGun) this.viewGun.root.visible = isSurvivor && this.hasGun && !this.s.cinematic;
   }
 
-  update() {
+  /** 다른 생존자가 총을 들고 있으면 오른손에 소총을 그린다 */
+  setHeldGun(id, on) {
+    const cur = this.heldGuns.get(id);
+    if (!!cur === on) return;
+    const a = this.s.avatars.get(id);
+    if (on) {
+      const hand = a?.parts?.handR;
+      if (!hand) return;
+      const g = makeRifle();
+      g.position.set(0, -0.06, 0);
+      g.rotation.x = -Math.PI / 2; // 총구가 팔 방향
+      hand.add(g);
+      this.heldGuns.set(id, g);
+    } else {
+      cur.parent?.remove(cur);
+      this.heldGuns.delete(id);
+    }
+  }
+
+  update(dt = 0) {
+    if (this.viewGun?.root.visible) {
+      this.viewGun.update(dt, this.s.moving, false);
+      this.viewGun.root.visible = this.hasGun && !this.s.cinematic && this.s.status === 'alive';
+    }
     const s = this.s;
     for (const [id, w] of this.wires) {
       let from;
@@ -395,6 +422,7 @@ export class TitanFx {
     if (document.pointerLockElement) document.exitPointerLock?.();
     $('screen-game').classList.add('cinematic');
     if (s.viewBat) s.viewBat.root.visible = false; // 1인칭 손은 장면에서 숨김
+    if (this.viewGun) this.viewGun.root.visible = false;
     for (const w of this.wires.values()) w.line.visible = false;
     for (const id of [...this.wires.keys()]) this.dropWire(id);
     const survivorsWin = msg.winner === 'survivors';
@@ -600,6 +628,11 @@ export class TitanFx {
 
   dispose() {
     for (const id of [...this.wires.keys()]) this.dropWire(id);
+    for (const id of [...this.heldGuns.keys()]) this.setHeldGun(id, false);
+    if (this.viewGun) {
+      this.viewGun.root.parent?.remove(this.viewGun.root);
+      this.viewGun = null;
+    }
     for (const id of [...this.guns.keys()]) this.removeGun(id);
     for (const a of this.endingTemps || []) {
       this.scene.remove(a.group);

@@ -136,26 +136,61 @@ function startFall(game, p, vx = 0, vy = 0, vz = 0) {
   p.budget = 0;
 }
 
-/** 와이어로 날아가기: 박힌 곳까지 일자로. 도중에 벽에 닿으면 붙고, 지붕 끝 2.2m 안이면 올라선다 */
+/**
+ * 와이어로 날아가기 (물리): 박힌 곳 쪽으로 WIRE_ACCEL로 당겨지고 중력도 받는다. 속도는 최고 WIRE_SPEED,
+ * 원래 속도(관성)는 이어진다. 박힌 곳에 닿으면 붙고(지붕이면 올라섬), 도중에 벽에 닿으면 붙거나(5m 안) 떨어진다.
+ * 지붕 끝 2.2m 안에 부딪히면 올라선다. 땅에 끌리면 땅을 따라 미끄러진다
+ */
 function stepFly(game, p, dt) {
   const d = p.dest;
-  let remain = TITAN.WIRE_SPEED * dt;
-  while (remain > 1e-6 && p.air === 'fly') {
+  const H = 1 / 120;
+  let left = dt;
+  while (left > 1e-6 && p.air === 'fly') {
+    const h = Math.min(H, left);
+    left -= h;
     const dx = d.x - p.x;
     const dy = d.y - p.y;
     const dz = d.z - p.z;
     const dist = Math.hypot(dx, dy, dz);
-    const ux = dist > 0 ? dx / dist : 0;
-    const uy = dist > 0 ? dy / dist : 0;
-    const uz = dist > 0 ? dz / dist : 0;
-    p.vx = ux * TITAN.WIRE_SPEED;
-    p.vy = uy * TITAN.WIRE_SPEED;
-    p.vz = uz * TITAN.WIRE_SPEED;
-    const s = Math.min(0.5, remain, dist);
-    remain -= s;
-    const nx = p.x + ux * s;
-    const ny = Math.max(0, p.y + uy * s);
-    const nz = p.z + uz * s;
+    // 박힌 곳에 닿음 (이번 걸음에 지나칠 만큼 가까움)
+    const speed = Math.hypot(p.vx, p.vy, p.vz);
+    if (dist <= Math.max(0.15, speed * h * 1.01)) {
+      p.x = d.x;
+      p.z = d.z;
+      p.y = Math.max(0, d.y);
+      if (d.top) land(game, p, game.world.supportAt(p.x, p.z, p.y + 0.3) || d.y);
+      else if (p.y <= 0.05) land(game, p, 0);
+      else stick(game, p, d.dir);
+      return;
+    }
+    const ux = dx / dist;
+    const uy = dy / dist;
+    const uz = dz / dist;
+    // 당기는 힘 + 중력. 박힌 곳 쪽이 아닌 옆 방향 속도는 조금씩 줄어든다 (빙빙 돌지 않게)
+    p.vx += ux * TITAN.WIRE_ACCEL * h;
+    p.vy += (uy * TITAN.WIRE_ACCEL - TITAN.GRAVITY) * h;
+    p.vz += uz * TITAN.WIRE_ACCEL * h;
+    const along = p.vx * ux + p.vy * uy + p.vz * uz;
+    const damp = Math.exp(-TITAN.WIRE_SIDE_DAMP * h);
+    p.vx = ux * along + (p.vx - ux * along) * damp;
+    p.vy = uy * along + (p.vy - uy * along) * damp;
+    p.vz = uz * along + (p.vz - uz * along) * damp;
+    const v = Math.hypot(p.vx, p.vy, p.vz);
+    if (v > TITAN.WIRE_SPEED) {
+      const k = TITAN.WIRE_SPEED / v;
+      p.vx *= k;
+      p.vy *= k;
+      p.vz *= k;
+    }
+    const nx = p.x + p.vx * h;
+    const nz = p.z + p.vz * h;
+    let ny = p.y + p.vy * h;
+    // 땅(또는 지붕)에 끌림: 발밑 아래로는 안 내려가고 땅을 따라 미끄러진다
+    const floor = game.world.supportAt(p.x, p.z, p.y, R * 0.5);
+    if (ny < floor) {
+      ny = floor;
+      if (p.vy < 0) p.vy = 0;
+    }
     if (bodyBlocked(game, nx, ny, nz)) {
       // 지붕 끝이 가까우면 올라선다
       const top = game.world.supportAt(nx, nz, ny + 2.2, R);
@@ -170,11 +205,11 @@ function stepFly(game, p, dt) {
         return;
       }
       // 와이어가 박힌 벽(5m 안)에만 붙는다. 다른 벽에 부딪히면 와이어가 풀려 떨어진다
-      const hd = Math.hypot(ux, uz);
-      const dir = hd > 1e-6 ? { x: ux / hd, z: uz / hd } : d.dir;
-      if (nearWire(p)) stick(game, p, dir);
+      const hv = Math.hypot(p.vx, p.vz);
+      const dir = hv > 1e-6 ? { x: p.vx / hv, z: p.vz / hv } : d.dir;
+      if (nearWire(p)) stick(game, p, d.dir || dir);
       else {
-        startFall(game, p);
+        startFall(game, p, 0, Math.min(0, p.vy), 0);
         game.emit(null, { t: 'event', kind: 'wireOff', id: p.id });
       }
       return;
@@ -182,12 +217,6 @@ function stepFly(game, p, dt) {
     p.x = nx;
     p.y = ny;
     p.z = nz;
-    if (dist - s <= 1e-4) {
-      if (d.top) land(game, p, game.world.supportAt(p.x, p.z, p.y + 0.3) || d.y);
-      else if (p.y <= 0.05) land(game, p, 0);
-      else stick(game, p, d.dir);
-      return;
-    }
   }
 }
 
@@ -222,11 +251,14 @@ function stepFall(game, p, dt) {
   p.y = ny;
 }
 
-/** 벽에 붙은 채 점프: 붙은 벽의 지붕이 머리(몸 꼭대기)에서 2m 안이면 지붕 위로 올라선다. 처리했으면 true */
+/** 벽에 붙은 채 점프: 붙은 벽의 지붕이 머리(몸 꼭대기)에서 2m 안이면 지붕 위로 올라서고, 아니면 벽 점프. 처리했으면 true */
 export function titanClimb(game, p) {
   if (!game.titan || p.role !== ROLE.SURVIVOR || p.air !== 'stick' || game.isStunned(p)) return false;
   const dir = p.stickDir;
-  if (!dir) return true;
+  if (!dir) {
+    startFall(game, p, 0, TITAN.WALL_JUMP_UP, 0);
+    return true;
+  }
   const head = p.y + BODY;
   for (const k of [R + 0.3, R + 0.8, R + 1.4]) {
     const x = p.x + dir.x * k;
@@ -240,7 +272,35 @@ export function titanClimb(game, p) {
     land(game, p, top);
     return true;
   }
-  return true; // 지붕이 멀면 아무 일도 없음 (붙은 채로)
+  wallJump(game, p, dir);
+  return true;
+}
+
+/**
+ * 벽 점프: 바라보는 쪽으로 튕겨 나간다. 벽 쪽을 보고 있으면 벽에 거울처럼 비춘 방향(벽 반대쪽 반구)으로.
+ * 수평 WALL_JUMP_SPEED, 위로 WALL_JUMP_UP. 그대로 떨어지며 다시 와이어를 쏠 수 있다
+ */
+function wallJump(game, p, wall) {
+  const away = { x: -wall.x, z: -wall.z }; // 벽에서 멀어지는 쪽
+  let hx = -Math.sin(p.yaw);
+  let hz = -Math.cos(p.yaw);
+  let dot = hx * away.x + hz * away.z;
+  if (dot < 0) {
+    // 벽 쪽을 보고 있음: 벽 면에 비춘다
+    hx -= 2 * dot * away.x;
+    hz -= 2 * dot * away.z;
+    dot = -dot;
+  }
+  // 거의 벽과 나란히 보고 있으면 벽에서 조금은 떨어지도록
+  const MIN_AWAY = 0.35;
+  if (dot < MIN_AWAY) {
+    hx += away.x * (MIN_AWAY - dot);
+    hz += away.z * (MIN_AWAY - dot);
+  }
+  const len = Math.hypot(hx, hz) || 1;
+  const sp = TITAN.WALL_JUMP_SPEED;
+  startFall(game, p, (hx / len) * sp, TITAN.WALL_JUMP_UP, (hz / len) * sp);
+  game.emit(null, { t: 'event', kind: 'wallJump', id: p.id });
 }
 
 /** 테이저건에 맞은 거인: 두 번째 맞을 때 스턴. 스턴되면 true */

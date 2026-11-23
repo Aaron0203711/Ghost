@@ -140,7 +140,7 @@ test('살덩이 점액 피해: 매초 0.07칸, 여러 웅덩이에 걸쳐도 0.0
   assert.equal(s.status, STATUS.CAUGHT);
 });
 
-test('살덩이 점액: 2인 규칙이면 50% 감소(0.035칸)', () => {
+test('살덩이 점액: 2인 규칙(1:1)에서도 감소 없이 0.07칸', () => {
   const { game, p } = makeGame({ n: 2 });
   const h = p('p1');
   const s = p('p2');
@@ -150,7 +150,8 @@ test('살덩이 점액: 2인 규칙이면 50% 감소(0.035칸)', () => {
   h.x = h.z = 900;
   Object.assign(s, { x: game.slimes[0].x, z: game.slimes[0].z });
   game.tick(DT);
-  assert.ok(Math.abs(s.hits - 0.035) < 1e-9);
+  assert.equal(game.rules.damageFactor, 0.5);
+  assert.ok(Math.abs(s.hits - 0.07) < 1e-9);
 });
 
 test('살덩이 이동 속도: 기본 5% 느림 (19km/h)', () => {

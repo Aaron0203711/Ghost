@@ -165,12 +165,34 @@ export class Controls {
       this.updateJoy(e.clientX, e.clientY);
       return;
     }
+    if (p.name === 'action' && this.slideDrag(e, p)) return;
     // 시점 손가락, 그리고 버튼을 누른 채 미는 손가락도 화면을 돌린다
     const s = TOUCH_LOOK * this.getSensitivity();
     this.look.dx += (e.clientX - p.lastX) * s;
     this.look.dy += (e.clientY - p.lastY) * s;
     p.lastX = e.clientX;
     p.lastY = e.clientY;
+  }
+
+  /**
+   * 휴대폰 생존자: 달리기를 누른 손가락을 숙이기 버튼으로 밀면 슬라이딩. 달리기는 계속 눌린 상태로 남는다.
+   * 두 버튼 위와 그 사이에서는 시점이 돌지 않는다 (미끄러질 방향이 틀어지지 않게). 돌리지 않았으면 true
+   */
+  slideDrag(e, p) {
+    const crouch = this.els.buttons.crouch;
+    if (!this.normal || !crouch || crouch.offsetParent === null) return false;
+    const c = crouch.getBoundingClientRect();
+    const r = this.els.buttons.action.getBoundingClientRect();
+    const x = e.clientX;
+    const y = e.clientY;
+    const on = x >= c.left && x <= c.right && y >= c.top && y <= c.bottom;
+    if (on && !p.onCrouch) this.press('slide');
+    p.onCrouch = on;
+    const between = x >= Math.min(c.left, r.left) && x <= Math.max(c.right, r.right) && y >= Math.min(c.top, r.top) && y <= Math.max(c.bottom, r.bottom);
+    if (!between) return false;
+    p.lastX = x;
+    p.lastY = y;
+    return true;
   }
 
   onUp(e) {
@@ -244,6 +266,7 @@ export class Controls {
       if (this.normal) {
         if (code === 'KeyC' && !this.isHunter) this.press('crouch');
         if (code === (this.isHunter ? 'KeyF' : 'KeyE')) this.press('bin');
+        if (code === 'KeyE' && !this.isHunter) this.press('main'); // 전선 수리 열기·닫기
       }
       if (code === 'KeyF' && this.titanSurvivor) this.press('wire'); // 입체기동 와이어
     } else {

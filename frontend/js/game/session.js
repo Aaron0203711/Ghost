@@ -582,7 +582,7 @@ export class GameSession {
     this.controls.isHunter = this.isHunter;
     this.controls.titanSurvivor = this.titan && !this.isHunter; // 우클릭·F 와이어, 좌클릭 총
     this.controls.normal = !this.titan; // C 숙이기, E 숨기·F 뒤지기, 생존자 좌클릭 아이템
-    for (const [key, fn] of [['crouch', 'pressCrouch'], ['bin', 'pressBin'], ['item', 'pressItem']]) {
+    for (const [key, fn] of [['crouch', 'pressCrouch'], ['slide', 'trySlide'], ['bin', 'pressBin'], ['item', 'pressItem']]) {
       this.controls.onPress(key, () => {
         unlockAudio();
         this.normal?.[fn]();
@@ -605,6 +605,7 @@ export class GameSession {
     this.controls.onPress('main', () => {
       unlockAudio();
       if (this.isHunter) this.tryAttack();
+      else this.normal?.pressWire(); // 전선이 나온 발전기: 전선 창 열기
     });
     this.controls.onPress('jump', () => {
       unlockAudio();
@@ -2001,7 +2002,7 @@ export class GameSession {
       this.pos.z += (this.serverPos.z - this.pos.z) * k;
       if (this.titan) this.y += (this.serverY - this.y) * k;
     }
-    this.interact = !this.isHunter && !this.titan && c.isHeld('main');
+    this.interact = !this.isHunter && !!this.normal && this.normal.interact(c.isHeld('main'), c.moveVector());
     // 발전기를 수리하는 동안(수리 키를 누르고 있는 동안)에는 움직일 수 없다
     const repairing = this.isRepairing();
     this.normal?.stepCrouch(dt, c.keyHeld('crouch'));
@@ -2264,9 +2265,7 @@ export class GameSession {
         if (repairing && !gen.wires) gen.progress = Math.min(this.titan ? 0.999 : Math.max(gen.progress, repairCap(gen.serverProgress ?? 0)), gen.progress + dt / RULES.GENERATOR_REPAIR_TIME);
         $('repair-fill').style.transform = `scaleX(${gen.progress})`;
         $('repair-text').textContent = gen.wires
-          ? repairing
-            ? '🔌 전선을 이으면 이어서 수리해요 (손을 떼면 처음부터)'
-            : `🔌 발전기 ${Math.floor(gen.progress * 100)}% · 수리 버튼을 누른 채 전선을 이으세요`
+          ? `🔌 발전기 ${Math.floor(gen.progress * 100)}% · 전선을 이어야 계속 수리할 수 있어요`
           : repairing
           ? `수리 중… ${Math.floor(gen.progress * 100)}%`
           : `발전기 ${Math.floor(gen.progress * 100)}% · 수리 버튼을 꾹 누르세요`;

@@ -208,6 +208,12 @@ export class NormalFx {
           },
           { ok: () => sfx.wireOk(), bad: () => sfx.wireBad() },
         );
+    this.wireKey = null; // 열어 둔 전선 창 (발전기 id : 단계)
+    this.onWireBtn = (e) => {
+      e.preventDefault();
+      this.pressWire();
+    };
+    for (const id of ['btn-wire', 'btn-wire-close']) $(id).addEventListener('pointerdown', this.onWireBtn);
     this.renderItem();
     $('btn-crouch').classList.remove('active');
   }
@@ -223,10 +229,17 @@ export class NormalFx {
   pressCrouch() {
     const s = this.s;
     if (s.isHunter || !this.can() || s.forced) return;
-    if (isTouch()) this.crouchOn = !this.crouchOn;
-    if (this.crouch || !s.running || this.runT < 0.1 || s.noRun || this.slideCd > 0 || s.jumpT !== null || s.isRepairing()) return;
+    // 휴대폰: 슬라이딩이 되면 끝난 뒤 저절로 일어나 계속 달리고, 아니면 숙이기를 켜고 끈다
+    if (!this.trySlide() && isTouch()) this.crouchOn = !this.crouchOn;
+  }
+
+  /** 슬라이딩 (조건이 안 되면 false) */
+  trySlide() {
+    const s = this.s;
+    if (s.isHunter || !this.can() || s.forced) return false;
+    if (this.crouch || !s.running || this.runT < 0.1 || s.noRun || this.slideCd > 0 || s.jumpT !== null || s.isRepairing()) return false;
     if (s.boostLeft <= 0) {
-      if (s.stam.stamina < CROUCH.SLIDE_STAMINA) return;
+      if (s.stam.stamina < CROUCH.SLIDE_STAMINA) return false;
       s.stam.stamina -= CROUCH.SLIDE_STAMINA;
       s.stam.regenWait = RULES.STAMINA_REGEN_DELAY;
     }
@@ -236,6 +249,7 @@ export class NormalFx {
     this.crouch = true;
     sfx.slide();
     s.net.send({ t: 'slide' });
+    return true;
   }
 
   /** 생존자 E(숨기·나오기), 술래 F(뒤지기) */
@@ -245,6 +259,34 @@ export class NormalFx {
     if (s.isHunter) {
       if (!s.forced && !s.carrying && this.nearestBin()) s.net.send({ t: 'search' });
     } else if (this.hiding || (!s.forced && !s.nearestGen() && this.nearestBin())) s.net.send({ t: 'hide' });
+  }
+
+  /** 전선이 나온 발전기 옆에서 수리 버튼(E): 전선 창을 열고 닫는다 */
+  pressWire() {
+    if (this.wireKey) this.wireKey = null;
+    else this.wireKey = this.wireGen()?.key ?? null;
+    this.wireStill = false;
+  }
+
+  /** 지금 전선을 이을 수 있는 발전기 */
+  wireGen() {
+    const s = this.s;
+    if (s.isHunter || !this.can() || s.forced || s.jumpT !== null) return null;
+    const g = s.nearestGen();
+    return g?.wires ? { g, key: `${g.id}:${g.wires.s}` } : null;
+  }
+
+  /** 수리 중인지 (session.update에서 부름). 전선이 나오면 수리는 멈추고, 전선 창이 열려 있는 동안만 발전기를 붙잡는다 */
+  interact(held, mv) {
+    const w = this.wireGen();
+    if (this.wireKey && this.wireKey !== w?.key) this.wireKey = null;
+    if (this.wireKey) {
+      // 창을 연 뒤 새로 움직이면 닫고 바로 도망칠 수 있다
+      const moving = mv.x !== 0 || mv.y !== 0;
+      if (!moving) this.wireStill = true;
+      else if (this.wireStill) this.wireKey = null;
+    }
+    return w ? !!this.wireKey : held;
   }
 
   pressItem() {
@@ -574,10 +616,14 @@ export class NormalFx {
     }
   }
 
-  /** 수리 키를 누르고 있는 동안만 전선 문제를 띄운다. PC는 그동안 마우스 커서를 풀어 준다 */
+  /** 전선 수리 버튼과 전선 창. PC는 창이 떠 있는 동안 마우스 커서를 풀어 준다 */
   updatePuzzle() {
     const s = this.s;
-    const g = s.isRepairing() && s.stunLeft <= 0 ? s.nearestGen() : null;
+    const w = s.cinematic ? null : this.wireGen();
+    const g = w && this.wireKey === w.key ? w.g : null;
+    $('btn-wire').classList.toggle('hidden', !w || !!g);
+    $('btn-main').querySelector('.ico').textContent = w ? '🔌' : '🔧';
+    $('btn-main').querySelector('.lbl').textContent = w ? '전선' : '수리';
     const was = this.puzzle.open;
     if (g?.wires) this.puzzle.show(`${g.id}:${g.wires.s}`, g.wires);
     else if (was) this.puzzle.close();
@@ -596,7 +642,8 @@ export class NormalFx {
 
   dispose() {
     this.puzzle?.dispose();
-    for (const id of ['btn-item', 'cd-item', 'btn-bin', 'hud-bin']) $(id).classList.add('hidden');
+    for (const id of ['btn-wire', 'btn-wire-close']) $(id).removeEventListener('pointerdown', this.onWireBtn);
+    for (const id of ['btn-item', 'cd-item', 'btn-bin', 'hud-bin', 'btn-wire']) $(id).classList.add('hidden');
     $('smoke-blind').style.opacity = '0';
     $('screen-game').classList.remove('hiding', 'wiring');
   }

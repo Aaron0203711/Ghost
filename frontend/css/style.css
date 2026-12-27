@@ -2916,7 +2916,54 @@ body.touch #cd-item {
   display: none !important;
 }
 
-/* 발전기 전선 퍼즐: 오른쪽의 수리 버튼을 누른 채 다른 손으로 끌 수 있게 가운데에 */
+/* 발전기 전선: 수리가 멈추면 뜨는 버튼 */
+#btn-wire {
+  position: absolute;
+  left: 50%;
+  top: 62%;
+  transform: translate(-50%, -50%);
+  padding: 14px 26px;
+  border-radius: 999px;
+  border: 2px solid #ffd23f;
+  background: rgba(60, 44, 4, 0.92);
+  color: #fff;
+  font: inherit;
+  font-size: 17px;
+  font-weight: 800;
+  white-space: nowrap;
+  touch-action: none;
+  animation: wire-call 0.9s ease-in-out infinite alternate;
+  z-index: 4;
+}
+
+#btn-wire kbd {
+  margin-left: 10px;
+}
+
+body.touch #btn-wire kbd,
+.spectating #btn-wire {
+  display: none !important;
+}
+
+@keyframes wire-call {
+  to {
+    box-shadow: 0 0 22px rgba(255, 210, 63, 0.75);
+  }
+}
+
+#btn-wire-close {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  background: none;
+  color: #fff;
+  font-size: 18px;
+}
+
+/* 발전기 전선 퍼즐 */
 #wire-box {
   position: absolute;
   left: 50%;
@@ -2960,9 +3007,12 @@ body.touch #cd-item {
 }
 
 @media (max-height: 520px) {
+  #btn-wire {
+    top: 57%;
+    padding: 11px 24px;
+  }
   #wire-box {
-    top: 45%;
-    left: 45%;
+    top: 48%;
     padding: 8px 12px 10px;
     gap: 4px;
     font-size: 12px;

@@ -1,5 +1,5 @@
-// 발전기 전선 퍼즐: 왼쪽 전선 4개를 끌어 오른쪽의 같은 색 자리에 잇는다.
-// 수리 키(버튼)를 누르고 있는 동안에만 떠 있고, 손을 떼면 닫히며 처음부터 다시 한다. 정답 확인은 서버가 한다.
+// 발전기 전선 퍼즐: 왼쪽 전선을 누른 뒤 오른쪽의 같은 색 자리를 누르거나, 끌어다 놓아 잇는다.
+// 전선 수리 버튼으로 열고, 닫으면 처음부터 다시 한다. 정답 확인은 서버가 한다.
 const $ = (id) => document.getElementById(id);
 const NS = 'http://www.w3.org/2000/svg';
 const COLORS = ['#ff4d4d', '#4d9bff', '#ffd23f', '#4fd17a'];
@@ -39,6 +39,7 @@ export class WirePuzzle {
     this.wires = wires;
     this.links = [null, null, null, null];
     this.drag = null;
+    this.sel = null; // 눌러서 고른 왼쪽 전선
     this.sentAt = 0;
     this.el.classList.remove('hidden');
     this.render();
@@ -65,12 +66,14 @@ export class WirePuzzle {
       add('circle', { cx: x, cy: y, r: 17, fill: '#14161c', stroke: COLORS[c], 'stroke-width': 5 });
       add('text', { x, y: y + 5, 'text-anchor': 'middle', 'font-size': 14, fill: COLORS[c] }, MARKS[c]);
     };
+    this.rings = this.wires.l.map((c, i) => add('circle', { cx: LX, cy: rowY(i), r: 22, fill: 'none', stroke: '#fff', 'stroke-width': 3 }));
     this.wires.l.forEach((c, i) => node(LX, rowY(i), c, true));
     this.wires.r.forEach((c, i) => node(RX, rowY(i), c, false));
     this.draw();
   }
 
   draw() {
+    this.rings.forEach((r, i) => r.setAttribute('opacity', this.sel === i ? 1 : 0));
     this.paths.forEach((p, i) => {
       const to = this.links[i] !== null ? { x: RX, y: rowY(this.links[i]) } : this.drag?.i === i ? this.drag : null;
       const y = rowY(i);
@@ -93,8 +96,15 @@ export class WirePuzzle {
     e.preventDefault();
     const p = this.at(e);
     const i = this.row(p);
-    if (i === null || p.x > W / 2 || this.links[i] !== null) return;
-    this.drag = { id: e.pointerId, i, ...p };
+    if (i === null) return;
+    if (p.x > W / 2) {
+      // 고른 전선이 있으면 누른 자리에 잇는다
+      if (this.sel !== null) this.connect(this.sel, i);
+      return;
+    }
+    if (this.links[i] !== null) return;
+    this.sel = i;
+    this.drag = { id: e.pointerId, i, sx: p.x, sy: p.y, ...p };
     this.draw();
   }
 
@@ -107,20 +117,29 @@ export class WirePuzzle {
   up(e) {
     if (this.drag?.id !== e.pointerId) return;
     const p = this.at(e);
-    const { i } = this.drag;
+    const { i, sx, sy } = this.drag;
     this.drag = null;
     const j = this.row(p);
     if (j !== null && Math.abs(p.x - RX) < 50) {
-      if (this.wires.r[j] === this.wires.l[i]) {
-        this.links[i] = j;
-        this.sound.ok();
-      } else {
-        // 틀리면 그 전선만 다시
-        this.sound.bad();
-        this.el.classList.remove('wrong');
-        void this.el.offsetWidth;
-        this.el.classList.add('wrong');
-      }
+      this.connect(i, j);
+      return;
+    }
+    // 제자리에서 뗐으면(탭) 고른 채로 두고, 끌다 말았으면 취소
+    if (Math.hypot(p.x - sx, p.y - sy) > 25) this.sel = null;
+    this.draw();
+  }
+
+  connect(i, j) {
+    this.sel = null;
+    if (this.wires.r[j] === this.wires.l[i]) {
+      this.links[i] = j;
+      this.sound.ok();
+    } else {
+      // 틀리면 그 전선만 다시
+      this.sound.bad();
+      this.el.classList.remove('wrong');
+      void this.el.offsetWidth;
+      this.el.classList.add('wrong');
     }
     this.draw();
     this.update();

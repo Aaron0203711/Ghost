@@ -217,8 +217,10 @@
             <button id="btn-spectate-next" class="btn small" data-ui>다음 ▶</button>
           </div>
 
-          <!-- 발전기 전선: 수리 키를 누르고 있는 동안만 -->
+          <!-- 발전기 전선: 수리가 멈추면 뜨는 버튼과 전선 창 -->
+          <button id="btn-wire" class="hidden" data-ui>🔌 전선 수리<kbd>E</kbd></button>
           <div id="wire-box" class="hidden" data-ui>
+            <button id="btn-wire-close" data-ui aria-label="닫기">✕</button>
             <b id="wire-title"></b>
             <svg id="wire-svg"></svg>
           </div>

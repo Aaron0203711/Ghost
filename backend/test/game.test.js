@@ -24,6 +24,17 @@ const run = (game, seconds) => {
   for (let i = 0; i < Math.round(seconds / DT); i++) game.tick(DT);
 };
 
+/** 수리하면서 전선이 나오면 바로 맞게 잇는다 */
+const repair = (game, seconds) => {
+  for (let i = 0; i < Math.round(seconds / DT); i++) {
+    game.tick(DT);
+    for (const g of game.gens) {
+      const p = g.wires && [...game.players.values()].find((q) => game.isRepairing(q) && game.nearestGen(q) === g);
+      if (p) game.handleNormal(p.id, { t: 'wires', gen: g.id, stage: g.wireStage, links: g.wires.left.map((c) => g.wires.right.indexOf(c)) });
+    }
+  }
+};
+
 /** 열린 교차로에 술래와 생존자를 마주 세운다 */
 function faceOff(game, hunter, survivor, gap = 1.5) {
   const { x, z } = game.map.exits[0]; // 바깥 도로 위 (탁 트인 곳)
@@ -171,13 +182,13 @@ test('발전기: 혼자 10초, 손을 떼도 진행도 유지, 둘이면 빨라�
   s1.x = g0.x + 1.2;
   s1.z = g0.z;
   s1.interact = true;
-  run(game, 4);
+  repair(game, 4);
   assert.ok(Math.abs(g0.progress - 0.4) < 0.02);
   s1.interact = false;
   run(game, 3);
   assert.ok(Math.abs(g0.progress - 0.4) < 0.02, '진행도 유지');
   s1.interact = true;
-  run(game, 6.05);
+  repair(game, 6.05);
   assert.ok(g0.done);
 
   s1.x = g1.x + 1.2;
@@ -185,7 +196,7 @@ test('발전기: 혼자 10초, 손을 떼도 진행도 유지, 둘이면 빨라�
   s2.x = g1.x - 1.2;
   s2.z = g1.z;
   s2.interact = true;
-  run(game, 5.05);
+  repair(game, 5.05);
   assert.ok(g1.done, '두 명이면 5초');
   assert.equal(game.exit, null);
 });
@@ -875,7 +886,8 @@ test('선장: 닻이 날아가 맞은 생존자를 피해 없이 1.5초 동안 �
   s1.x = 0;
   s1.z = -12;
   game.handleSkill('p1', { yaw: 0 });
-  assert.equal(game.anchors.length, 1);
+  run(game, 0.45); // 빨간 경로 표시 0.5초 (다음 틱에 발동)
+  assert.equal(game.anchors.length, 0, '표시가 보이는 동안에는 안 날아감');
   game.tick(DT); // 날아가는 중 (초속 25m)
   assert.ok(!s1.pulledBy);
   run(game, 0.5);
@@ -892,8 +904,9 @@ test('선장: 닻이 날아가 맞은 생존자를 피해 없이 1.5초 동안 �
   run(game, 6);
   game.handleSkill('p1', { yaw: 0 });
   assert.equal(game.anchorSeq, 1, '7.5초 뒤에도 쿨타임 중');
-  run(game, 4.6);
+  run(game, 4.15);
   game.handleSkill('p1', { yaw: 0 });
+  run(game, 0.5);
   assert.equal(game.anchorSeq, 2, '12초 뒤 다시');
 });
 
@@ -903,6 +916,7 @@ test('선장: 닻은 최대 20m, 벽에 막힘. 끌려오다 벽에 막히면 �
     s1.x = 0;
     s1.z = -22;
     game.handleSkill('p1', { yaw: 0 });
+    run(game, 0.45); // 빨간 경로 표시 0.5초 (다음 틱에 발동)
     run(game, 1.5);
     assert.ok(!s1.pulledBy, '20m 밖은 안 닿음');
     assert.equal(game.anchors.length, 0);
@@ -913,6 +927,7 @@ test('선장: 닻은 최대 20m, 벽에 막힘. 끌려오다 벽에 막히면 �
     s1.z = -10;
     game.world.add({ x: 0, z: -5, w: 4, d: 0.3, h: 1.9 });
     game.handleSkill('p1', { yaw: 0 });
+    run(game, 0.45); // 빨간 경로 표시 0.5초 (다음 틱에 발동)
     run(game, 1);
     assert.ok(!s1.pulledBy, '벽에 막힘');
   }
@@ -921,6 +936,7 @@ test('선장: 닻은 최대 20m, 벽에 막힘. 끌려오다 벽에 막히면 �
     s1.x = 0;
     s1.z = -10;
     game.handleSkill('p1', { yaw: 0 });
+    run(game, 0.45); // 빨간 경로 표시 0.5초 (다음 틱에 발동)
     run(game, 0.45);
     assert.equal(s1.pulledBy, 'p1');
     game.world.add({ x: 0, z: s1.z + 1.2, w: 4, d: 0.3, h: 1.9 }); // 끌려오는 길에 벽
@@ -934,6 +950,7 @@ test('선장: 날아가는 닻의 밧줄에 닿아도 끌려옴 (닻은 계속 �
   {
     const { game, events, s1, s2 } = field('captain');
     game.handleSkill('p1', { yaw: 0 });
+    run(game, 0.45); // 빨간 경로 표시 0.5초 (다음 틱에 발동)
     run(game, 0.3); // 닻이 약 8m 날아감
     assert.equal(game.anchors.length, 1);
     const az = game.anchors[0].z;
@@ -962,6 +979,7 @@ test('선장: 날아가는 닻의 밧줄에 닿아도 끌려옴 (닻은 계속 �
   {
     const { game, s1 } = field('captain');
     game.handleSkill('p1', { yaw: 0 });
+    run(game, 0.45); // 빨간 경로 표시 0.5초 (다음 틱에 발동)
     run(game, 0.3);
     s1.x = 1.2; // 밧줄에서 1.2m 옆: 안 닿음
     s1.z = -4;
@@ -971,6 +989,7 @@ test('선장: 날아가는 닻의 밧줄에 닿아도 끌려옴 (닻은 계속 �
   {
     const { game, hunter, s1 } = field('captain');
     game.handleSkill('p1', { yaw: 0 });
+    run(game, 0.45); // 빨간 경로 표시 0.5초 (다음 틱에 발동)
     run(game, 0.15); // 초속 50m: 약 8m
     // 선장이 옆으로 비켜서 밧줄이 벽 너머를 지나게 됨
     hunter.x = 6;

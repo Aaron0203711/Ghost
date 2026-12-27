@@ -1,6 +1,7 @@
 // 서버가 보낸 맵 데이터(boxes/decor/roads)로 일본 시골 마을을 렌더링한다.
 // 같은 재질은 하나의 지오메트리로 합쳐 모바일에서도 가볍게 그린다.
 import * as THREE from 'three';
+import { visualBoxes } from '@shared/holes.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as T from './textures.js';
 import { reflect } from './reflect.js';
@@ -48,6 +49,10 @@ export function place(geo, x, y, z, rotY = 0) {
   geo.translate(x, y, z);
   return geo;
 }
+
+/** 담장 조각. y0이 있으면(개구멍 위쪽) 그 높이부터 b.h까지 */
+export const wallBox = (b, su, sv) => texturedBox(b.w, b.h - (b.y0 || 0), b.d, su, sv);
+export const wallMid = (b) => (b.h + (b.y0 || 0)) / 2;
 
 /** 박공지붕 (용마루가 x축 방향). w: x폭, d: z폭, rh: 높이 */
 export function gableRoof(w, d, rh) {
@@ -182,10 +187,10 @@ export function buildWorld(scene, map) {
     }
   }
 
-  for (const b of map.boxes) {
+  for (const b of visualBoxes(map)) {
     switch (b.kind) {
       case 'wall':
-        B.block.add(place(texturedBox(b.w, b.h, b.d, 0.8, 0.4), b.x, b.h / 2, b.z), '#ffffff');
+        B.block.add(place(wallBox(b, 0.8, 0.4), b.x, wallMid(b), b.z), '#ffffff');
         // 위쪽 마감돌
         B.plain.add(place(new THREE.BoxGeometry(b.w + 0.04, 0.08, b.d + 0.04), b.x, b.h + 0.04, b.z), '#7d7a73');
         break;
@@ -193,7 +198,7 @@ export function buildWorld(scene, map) {
         B.block.add(place(texturedBox(b.w, b.h, b.d, 0.8, 0.4), b.x, b.h / 2, b.z), '#8a857c');
         break;
       case 'stonewall':
-        B.stone.add(place(texturedBox(b.w, b.h, b.d, 1.6, 1.6), b.x, b.h / 2, b.z));
+        B.stone.add(place(wallBox(b, 1.6, 1.6), b.x, wallMid(b), b.z));
         break;
       case 'house':
         buildHouse(B, b);

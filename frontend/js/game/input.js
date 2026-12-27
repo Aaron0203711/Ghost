@@ -72,6 +72,7 @@ export class Controls {
   /** 마우스 버튼 → 동작 이름. 입체기동 모드의 생존자는 우클릭 와이어, 좌클릭 총 */
   mouseName(button) {
     if (this.titanSurvivor) return button === 2 ? 'wire' : 'tgun';
+    if (this.normal && !this.isHunter && button !== 2) return 'item'; // 일반 모드 생존자: 좌클릭 = 아이템 사용
     return button === 2 ? 'action' : 'main';
   }
 
@@ -90,11 +91,13 @@ export class Controls {
    * - 생존자: Shift = 달리기(action), E 꾹 = 수리(main)
    * - 술래: E = 스킬(action: 덫 / 투명화 / 누르고 있는 동안 조준), 살가죽은 Shift = 변장 중 달리기(hrun)
    * - 생존자 직업 스킬: Q (sskill)
+   * - 일반 모드: 생존자 좌클릭 = 아이템(item), C 꾹 = 숙이기(crouch), E = 쓰레기통 숨기(bin) / 술래 F = 쓰레기통 뒤지기(bin)
    */
   keyHeld(name) {
     const k = this.keys;
     if (name === 'action') return this.isHunter ? k.has('KeyE') : k.has('ShiftLeft') || k.has('ShiftRight');
     if (name === 'main') return !this.isHunter && k.has('KeyE');
+    if (name === 'crouch') return !!this.normal && !this.isHunter && k.has('KeyC');
     if (name === 'hrun') return this.isHunter && (k.has('ShiftLeft') || k.has('ShiftRight'));
     if (name === 'sskill') return !this.isHunter && k.has('KeyQ'); // 군인 소총: 누르고 있으면 연사
     return false;
@@ -221,6 +224,7 @@ export class Controls {
   /** 마우스가 아직 고정되지 않았을 때의 첫 클릭: 고정만 한다 (고정된 뒤의 클릭은 document mousedown에서 처리) */
   onMouseDown() {
     const canvas = this.els.canvas;
+    if (this.cursorFree) return; // 전선 퍼즐 중에는 커서를 풀어 둔다
     if (document.pointerLockElement !== canvas) canvas.requestPointerLock?.();
   }
 
@@ -237,6 +241,10 @@ export class Controls {
       }
       if (code === 'KeyE' && this.isHunter) this.press('action'); // 술래 스킬
       if (code === 'KeyQ' && !this.isHunter) this.press('sskill'); // 생존자 직업 스킬
+      if (this.normal) {
+        if (code === 'KeyC' && !this.isHunter) this.press('crouch');
+        if (code === (this.isHunter ? 'KeyF' : 'KeyE')) this.press('bin');
+      }
       if (code === 'KeyF' && this.titanSurvivor) this.press('wire'); // 입체기동 와이어
     } else {
       this.keys.delete(code);

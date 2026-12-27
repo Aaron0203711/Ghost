@@ -1,7 +1,7 @@
 // 캐릭터, 방망이, 발전기, 덫, 탈출구 모델 (기본 도형으로 구성)
 import * as THREE from 'three';
 import { labelTexture, generatorPanel } from './textures.js';
-import { RULES, jumpHeight } from '@shared/constants.js';
+import { RULES, jumpHeight, jumpHeightFor } from '@shared/constants.js';
 import { buildHumanoid, dressHunter, hunterSpec, SURVIVOR_LOOKS, survivorSpec, dressSurvivor, dressZombie, ZOMBIE_SKIN } from './characters.js';
 import { reflect } from './reflect.js';
 
@@ -540,7 +540,7 @@ export class Avatar {
     // 점프 (서버 기준 경과 시간에서 이어서 진행)
     if (this.jumpT != null) {
       this.jumpT += dt;
-      this.group.position.y += jumpHeight(this.jumpT);
+      this.group.position.y += jumpHeight(this.jumpT, jumpHeightFor(this.cls, this.titanMode));
       if (this.jumpT >= RULES.JUMP_TIME) this.jumpT = null;
     }
     this.group.rotation.y = this.yaw;
@@ -675,6 +675,38 @@ export class Avatar {
       this.legR.rotation.x = -0.1;
       this.kneeR.rotation.x = -0.2;
       this.body.position.y = -0.12;
+    }
+    if (this.crouch && !this.stunned) {
+      if (this.crouch === 2) {
+        // 슬라이딩: 몸을 뒤로 눕히고 다리를 앞으로 뻗는다
+        this.legL.rotation.x = 0.55;
+        this.legR.rotation.x = 0.25;
+        this.kneeL.rotation.x = -0.1;
+        this.kneeR.rotation.x = -0.9;
+        this.armL.rotation.x = -0.8;
+        this.armR.rotation.x = -0.6;
+        this.body.rotation.x = 0.95;
+        this.body.position.y = -0.62;
+        this.head.rotation.x = -0.7;
+      } else {
+        // 숙이기: 무릎을 굽히고 몸을 앞으로 접는다
+        this.legL.rotation.x = 1.95 + s * 0.5;
+        this.legR.rotation.x = 1.95 - s * 0.5;
+        this.kneeL.rotation.x = -2.1;
+        this.kneeR.rotation.x = -2.1;
+        this.armL.rotation.x = 1.1 - s * 0.6;
+        this.armR.rotation.x = 1.1 + s * 0.6;
+        this.body.rotation.x = -0.85;
+        this.body.position.y = -0.55;
+        this.head.rotation.x = 0.7;
+      }
+    }
+    if (this.searching) {
+      // 쓰레기통을 뒤짐: 몸을 숙이고 두 팔을 휘젓는다
+      const w = Math.sin(now / 60) * 0.35;
+      this.armL.rotation.x = 1.1 + w;
+      this.armR.rotation.x = 1.1 - w;
+      this.body.rotation.x = -0.35;
     }
     if (this.dash === 'windup') {
       // 질주 대기: 몸을 낮추고 웅크림

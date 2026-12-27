@@ -6,6 +6,7 @@ import { RULES, ROLE, STATUS, HUNTER_CLASS, GRAVEDIGGER, rifleSlowFactor } from 
 import { reachableCells } from './mapgen.js';
 import { isCarriedOrThrown } from './palcheok.js';
 import { removeClone } from './survivors.js';
+import { targetPoint } from './normal.js';
 
 const r2 = (v) => Math.round(v * 100) / 100;
 const alive = (p) => p && p.status === STATUS.ALIVE;
@@ -92,6 +93,12 @@ export function zombifies(game, byId, extra = {}) {
   return !!extra.zombie || game.players.get(byId)?.cls === HUNTER_CLASS.GRAVEDIGGER;
 }
 
+/** 좀비와 대상 사이가 벽에 막혔는가. 일반 모드에서 개구멍에 걸쳐 있는 생존자는 그쪽 입구로 본다 */
+function sightBlocked(game, zb, s) {
+  const t = game.titan ? s : targetPoint(game, zb, s);
+  return game.world.segmentBlocked(zb.x, zb.z, t.x, t.z);
+}
+
 /** 좀비 시야: 20m 안, 정면 120°, 벽에 가리지 않은 가장 가까운 생존자(닌자 분신 포함) */
 function seeTarget(game, zb) {
   const f = forward(zb.yaw);
@@ -103,7 +110,7 @@ function seeTarget(game, zb) {
     const d = Math.hypot(dx, dz);
     if (d > GRAVEDIGGER.ZOMBIE_SIGHT || d >= bestD) return;
     if (d > 0.4 && (dx * f.x + dz * f.z) / d < Math.cos(GRAVEDIGGER.ZOMBIE_HALF_ANGLE)) return;
-    if (game.world.segmentBlocked(zb.x, zb.z, s.x, s.z)) return;
+    if (sightBlocked(game, zb, s)) return;
     best = { kind, id: s.id, x: s.x, z: s.z };
     bestD = d;
   };
@@ -166,7 +173,7 @@ function zombieAttack(game, zb) {
     const d = Math.hypot(dx, dz);
     if (d > range || d >= bestD) return;
     if (d > 0.4 && (dx * f.x + dz * f.z) / d < Math.cos(RULES.ATTACK_HALF_ANGLE)) return;
-    if (game.world.segmentBlocked(zb.x, zb.z, s.x, s.z)) return;
+    if (sightBlocked(game, zb, s)) return;
     best = { kind, s };
     bestD = d;
   };
@@ -191,7 +198,7 @@ function stepZombie(game, zb, dt) {
   let tp = zb.mode === 'chase' ? targetPos(game, zb.target) : null;
   if (tp) {
     const d = Math.hypot(tp.x - zb.x, tp.z - zb.z);
-    if (d > GRAVEDIGGER.ZOMBIE_SIGHT || game.world.segmentBlocked(zb.x, zb.z, tp.x, tp.z)) tp = null;
+    if (d > GRAVEDIGGER.ZOMBIE_SIGHT || sightBlocked(game, zb, tp)) tp = null;
   }
   if (!tp) {
     const seen = seeTarget(game, zb);

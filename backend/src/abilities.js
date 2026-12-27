@@ -6,20 +6,22 @@ import { skillDrowned } from './drowned.js';
 import { skillPalcheok, isCarriedOrThrown } from './palcheok.js';
 import { skillFlesh } from './flesh.js';
 import { skillGravedigger } from './gravedigger.js';
+import { castAfterTelegraph, telegraph } from './normal.js';
 
 const r2 = (v) => Math.round(v * 100) / 100;
 const alive = (p) => p && p.status === STATUS.ALIVE;
-const survivors = (game) => [...game.players.values()].filter((s) => s.role === ROLE.SURVIVOR && alive(s));
+const survivors = (game) => [...game.players.values()].filter((s) => s.role === ROLE.SURVIVOR && alive(s) && !s.hiding); // 쓰레기통에 숨은 생존자는 스킬에 걸리지 않는다
 
-/** 서버가 위치를 직접 움직이는 중인가 (닻에 끌려옴, 질주 대기·질주, 익사자 다이빙, 팔척귀신에게 들림·던져짐) */
+/** 서버가 위치를 직접 정하는 중인가 (닻에 끌려옴, 질주 대기·질주, 익사자 다이빙, 팔척귀신에게 들림·던져짐, 쓰레기통에 숨음·뒤짐, 빨간 경로 표시 중) */
 export function isForced(game, p) {
-  return game.time < p.pullUntil || !!p.dashPhase || !!p.dive || isCarriedOrThrown(p) || !!p.air; // air: 입체기동(날아감·붙음·떨어짐)
+  return game.time < p.pullUntil || !!p.dashPhase || !!p.dive || !!p.search || !!p.cast || isCarriedOrThrown(p) || !!p.air; // air: 입체기동(날아감·붙음·떨어짐)
 }
 
 /** 처녀귀신(ghost)은 담장·벽을 통과한다: 그 종류만 뺀 충돌 세계를 쓴다 */
 export function worldFor(game, p) {
   // 입체기동 모드: 생존자(닌자 분신 포함)는 발 높이 아래의 집(지붕 위에 서 있는 집)에 막히지 않는다
   if (game.titan && p.role !== ROLE.HUNTER) return game.world.at(p.y || 0);
+  if (p.crouch) return game.crawlWorld; // 숙인 생존자: 개구멍을 지나갈 수 있다
   return p.cls === HUNTER_CLASS.GHOST ? game.ghostWorld : game.world;
 }
 
@@ -31,7 +33,16 @@ export function forward(yaw) {
 
 function skillCaptain(game, p) {
   p.skillReadyAt = game.time + CAPTAIN.SKILL_COOLDOWN;
-  const dir = forward(p.yaw);
+  if (game.titan) {
+    throwAnchor(game, p, forward(p.yaw));
+    return;
+  }
+  // 일반 모드: 빨간 경로를 0.5초 보여 준 뒤 던진다
+  const half = game.synergies.includes('seaCurse') ? SEA_CURSE.ANCHOR_RADIUS : CAPTAIN.ANCHOR_RADIUS;
+  castAfterTelegraph(game, p, CAPTAIN.ANCHOR_RANGE, half, (dir) => throwAnchor(game, p, dir));
+}
+
+function throwAnchor(game, p, dir) {
   const off = 0.6 * game.S + (game.hunterRadius - RULES.PLAYER_RADIUS);
   const a = { id: ++game.anchorSeq, owner: p.id, x: p.x + dir.x * off, z: p.z + dir.z * off, dir, traveled: 0 };
   game.anchors.push(a);
@@ -161,7 +172,7 @@ export function stepWisps(game, dt) {
   for (const w of [...game.wisps]) {
     const t = game.players.get(w.target);
     w.life -= dt;
-    if (!alive(t) || w.life <= 0) {
+    if (!alive(t) || t.hiding || w.life <= 0) {
       game.wisps.splice(game.wisps.indexOf(w), 1);
       continue;
     }
@@ -185,7 +196,7 @@ export function stepWisps(game, dt) {
 
 function skillSkinwalker(game, p) {
   if (p.disguiseAs) return;
-  const list = survivors(game);
+  const list = [...game.players.values()].filter((s) => s.role === ROLE.SURVIVOR && alive(s)); // 숨은 생존자도 포함
   if (!list.length) return;
   p.disguiseAs = list[Math.floor(game.rand() * list.length)].id;
   // 생존자에게는 알리지 않는다 (같은 편·관전자만)
@@ -208,6 +219,7 @@ function skillSprinter(game, p) {
   p.dashDir = forward(p.yaw); // 누른 순간 보던 방향으로 고정
   p.budget = 0;
   game.emit(null, { t: 'event', kind: 'dash', id: p.id, phase: 'windup' });
+  if (!game.titan) telegraph(game, p, p.dashDir, SPRINTER.DASH_DISTANCE, SPRINTER.HIT_RADIUS); // 빨간 경로
 }
 
 export function stepDashes(game, dt) {

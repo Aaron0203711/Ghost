@@ -137,6 +137,7 @@ test('바다의 저주: 닻 판정 1.5m, 다이빙 지름 7m·거리 무제한',
   b.x = 1000;
   Object.assign(s, { x: spot.x + 1.3 + RULES.PLAYER_RADIUS - 0.1, z: spot.z - 2 });
   game.handleSkill('p1', { yaw: 0 });
+  run(game, 0.45); // 빨간 경로 표시 0.5초 (다음 틱에 발동)
   run(game, 0.5);
   assert.equal(ev('anchorEnd')[0].msg.hit, 'p3');
   assert.ok(SEA_CURSE.ANCHOR_RADIUS > CAPTAIN.ANCHOR_RADIUS);

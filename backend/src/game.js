@@ -56,6 +56,20 @@ import {
 } from './abilities.js';
 import { throwBall, stepBalls, placeThread, stepThreads, stepHomingTraps, distToSegment } from './clown.js';
 import { useSurvivorSkill, stepTasers, stepRifles, stepClones, stepRobots, removeClone, hackView } from './survivors.js';
+import {
+  initNormal,
+  stepNormal,
+  updateCrouch,
+  isSliding,
+  handleSlide,
+  handleHide,
+  handleSearch,
+  handleItem,
+  handleWires,
+  releaseBins,
+  targetPoint,
+  advanceGenerator,
+} from './normal.js';
 import { generateMap, planMatch, generatorBox } from './mapgen.js';
 
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -118,7 +132,7 @@ export class Game {
     this.ghostWallWorld = new CollisionWorld(this.map.boxes.filter((b) => GHOST.PASS_KINDS.includes(b.kind)));
     // 생존자 시야 판정용: 발전기 상자를 넣기 전 세계 (발전기 자신에 가리지 않도록)
     this.sightWorld = new CollisionWorld(this.map.boxes);
-    this.gens = plan.generators.map((g) => ({ ...g, progress: 0, done: false, repairers: 0 }));
+    this.gens = plan.generators.map((g) => ({ ...g, progress: 0, done: false, repairers: 0, wireStage: 0, wires: null }));
     for (const g of this.gens) {
       this.world.add(generatorBox(g));
       this.ghostWorld.add(generatorBox(g));
@@ -186,6 +200,15 @@ export class Game {
         ammo: scls === 'soldier' ? SOLDIER.MAG : 0, // 군인 소총 남은 탄
         reloadUntil: 0, // 군인: 장전이 끝나는 시각
         boostUntil: 0, // 마라토너: 스퍼트(스태미나 무제한 + 3% 빠름)가 끝나는 시각
+        // 일반 모드 전용 (normal.js)
+        crouch: false, // 생존자: 숙임 (개구멍 통과 가능)
+        slideUntil: 0,
+        slideReadyAt: 0,
+        hiding: null, // 생존자: 숨어 있는 쓰레기통 id
+        item: null, // 생존자: 들고 있는 아이템
+        search: null, // 술래: 쓰레기통을 뒤지는 중 { bin, until }
+        cast: null, // 술래: 빨간 경로를 보여 주는 중 { until, dir, fire }
+        blindUntil: 0, // 술래: 연막탄에 시야가 가려진 동안
         graveTimer: 0, // 파묘자: 12초마다 무덤
         cls,
         scls,
@@ -232,11 +255,15 @@ export class Game {
     this.ended = false;
     this.result = null;
     if (this.titan) initTitan(this);
+    else initNormal(this, plan);
   }
 
   /** a가 b를 볼 수 있는지 (벽에 가리지 않음). 입체기동 모드는 높이까지 따진다 (거인은 머리·가슴·발 높이 중 하나) */
   lineOfSight(a, b) {
-    if (!this.titan) return !this.world.segmentBlocked(a.x, a.z, b.x, b.z);
+    if (!this.titan) {
+      const t = targetPoint(this, a, b);
+      return !this.world.segmentBlocked(a.x, a.z, t.x, t.z);
+    }
     const by = (b.y || 0) + 1;
     const from = a.role === ROLE.HUNTER ? [TITAN.EYE_HEIGHT, TITAN.HEIGHT * 0.55, 2] : [(a.y || 0) + RULES.EYE_HEIGHT];
     return from.some((ay) => !this.world.segmentBlocked3(a.x, ay, a.z, b.x, by, b.z));
@@ -278,7 +305,7 @@ export class Game {
       synergies: this.synergies,
       mode: this.mode,
       matchTime: this.matchTime,
-      ...(this.titan ? { guns: this.guns.map((g) => ({ id: g.id, x: g.x, y: g.y, z: g.z })) } : {}),
+      ...(this.titan ? { guns: this.guns.map((g) => ({ id: g.id, x: g.x, y: g.y, z: g.z })) } : { bins: this.bins.map((b) => ({ id: b.id, x: b.x, z: b.z })) }),
       ...(this.training ? { training: this.training } : {}),
       players: [...this.players.values()].map((p) => ({
         id: p.id,
@@ -346,6 +373,8 @@ export class Game {
     p.moving = !!msg.moving;
     p.interact = p.role === ROLE.SURVIVOR && !!msg.interact;
     p.aiming = p.cls === HUNTER_CLASS.SNIPER && !!msg.aim;
+
+    if (!this.titan) updateCrouch(this, p, msg.crouch);
 
     // 서버가 위치를 보정한 뒤에 도착한 옛 입력은 위치를 무시한다
     if (msg.corr !== p.corr) return;
@@ -435,7 +464,7 @@ export class Game {
     let bestDist = Infinity;
     // 닌자 분신도 맞힐 수 있다 (맞으면 사라짐). 가장 가까운 대상 하나만
     for (const s of [...this.players.values(), ...this.clones.map((c) => ({ ...c, clone: c, role: ROLE.SURVIVOR, status: STATUS.ALIVE }))]) {
-      if (s.role !== ROLE.SURVIVOR || s.status !== STATUS.ALIVE) continue;
+      if (s.role !== ROLE.SURVIVOR || s.status !== STATUS.ALIVE || s.hiding) continue;
       const dx = s.x - p.x;
       const dz = s.z - p.z;
       const d = Math.hypot(dx, dz);
@@ -444,7 +473,7 @@ export class Game {
         const cos = (dx * fx + dz * fz) / d;
         if (cos < Math.cos(RULES.ATTACK_HALF_ANGLE)) continue;
       }
-      if (this.world.segmentBlocked(p.x, p.z, s.x, s.z)) continue;
+      if (!this.lineOfSight(p, s)) continue;
       if (d < bestDist) {
         best = s;
         bestDist = d;
@@ -494,6 +523,7 @@ export class Game {
       return;
     }
     if (this.isAirborne(p) || this.isStunned(p) || this.isRepairing(p) || isForced(this, p)) return; // 수리 중에도 못 뜀
+    if (p.crouch) return; // 숙이거나 미끄러지는 동안에는 못 뜀
     if (p.role === ROLE.SURVIVOR && !this.isBoosted(p)) {
       // 마라토너 스퍼트 중에는 스태미나를 쓰지 않는다
       if (p.stamina < RULES.JUMP_STAMINA) return;
@@ -508,6 +538,17 @@ export class Game {
     const p = this.players.get(id);
     if (!p || this.ended) return;
     handleWire(this, p, msg);
+  }
+
+  /** 일반 모드 전용 조작: 슬라이딩, 쓰레기통 숨기·뒤지기, 아이템, 전선 (입체기동 모드에서는 무시) */
+  handleNormal(id, msg) {
+    const p = this.players.get(id);
+    if (!p || this.ended || this.titan || p.status !== STATUS.ALIVE) return;
+    if (msg.t === 'slide') handleSlide(this, p);
+    else if (msg.t === 'hide') handleHide(this, p);
+    else if (msg.t === 'search') handleSearch(this, p);
+    else if (msg.t === 'item') handleItem(this, p, msg);
+    else if (msg.t === 'wires') handleWires(this, p, msg);
   }
 
   /** 스킬 키: 직업마다 다르다. msg.yaw는 누른 순간의 시점 */
@@ -525,7 +566,7 @@ export class Game {
       return;
     }
     // 암살자 투명화 (15초, 끝난 뒤 쿨타임 8초)
-    if (this.isInvisible(p) || this.time < p.skillReadyAt) return;
+    if (this.isInvisible(p) || this.time < p.skillReadyAt || isForced(this, p)) return;
     p.invisUntil = this.time + ASSASSIN.INVIS_TIME;
     this.emitToSeers({ t: 'event', kind: 'invis', id, on: true });
     // 최고의 스파이들: 투명해지는 순간 0.5초 동안 모든 생존자 위치가 암살자에게 보인다 (벽 너머로 빛남)
@@ -542,6 +583,7 @@ export class Game {
 
   /** 생존자에게 피해. 맞으면 1.5초 무적(invuln: false면 무적 없음), 체력이 다 닳으면 잡힘. 2인 규칙이면 모든 피해 절반 */
   damage(s, byId, amount, extra = {}, { invuln = true, raw = false } = {}) {
+    if (s.hiding) return; // 쓰레기통에 숨은 동안에는 맞지 않는다
     if (!raw) amount *= this.rules.damageFactor ?? 1; // raw: 배율을 받지 않음 (입체기동 낙하 피해, 살덩이 점액)
     // 0.2칸 같은 소수 피해가 쌓여도 오차가 남지 않도록
     s.hits = Math.min(s.maxHits, Math.round((s.hits + amount) * 1e6) / 1e6); // 광대 공은 0.75칸
@@ -617,7 +659,7 @@ export class Game {
         b.z += b.dir.z * s;
         b.traveled += s;
         for (const t of this.players.values()) {
-          if (t.role !== ROLE.SURVIVOR || t.status !== STATUS.ALIVE) continue;
+          if (t.role !== ROLE.SURVIVOR || t.status !== STATUS.ALIVE || t.hiding) continue;
           if (b.y < 0 || b.y > SNIPER.BODY_HEIGHT) continue;
           if (Math.hypot(t.x - b.x, t.z - b.z) > SNIPER.HIT_RADIUS) continue;
           end = { hit: t.id };
@@ -647,7 +689,7 @@ export class Game {
 
   handleTrap(id, msg = {}) {
     const p = this.players.get(id);
-    if (!p || this.ended || p.role !== ROLE.HUNTER || p.status !== STATUS.ALIVE || this.isStunned(p)) return;
+    if (!p || this.ended || p.role !== ROLE.HUNTER || p.status !== STATUS.ALIVE || this.isStunned(p) || p.search) return;
     if (p.charges <= 0) return;
     if (this.titan) {
       this.handleTitanTrap(p, msg);
@@ -697,6 +739,7 @@ export class Game {
     const p = this.players.get(id);
     if (!p) return;
     this.players.delete(id);
+    releaseBins(this, id);
     // 그 선장에게 끌려오던 생존자는 풀어 준다
     for (const s of this.players.values()) if (s.pulledBy === id) endPull(this, s);
     // 그 팔척귀신이 들고 있던 생존자는 그 자리에 내려온다
@@ -732,9 +775,9 @@ export class Game {
         p.slows = p.slows.filter((sl) => this.time < sl.until);
         if (this.isBoosted(p)) {
           // 마라토너 스퍼트: 달려도 스태미나가 줄지 않는다 (회복은 그대로)
-          p.running = p.wantsRun && !stunned && !slow.noRun && p.moving;
+          p.running = p.wantsRun && !stunned && !slow.noRun && !p.crouch && p.moving;
           stepStamina(p, false, false, dt, p.staminaMax);
-        } else p.running = stepStamina(p, p.wantsRun && !stunned && !slow.noRun, p.moving && !stunned, dt, p.staminaMax);
+        } else p.running = stepStamina(p, p.wantsRun && !stunned && !slow.noRun && !p.crouch, p.moving && !stunned, dt, p.staminaMax);
       } else {
         // 살가죽: 변장 중에만 달릴 수 있음 (변장이 아니면 회복만)
         p.running =
@@ -766,11 +809,14 @@ export class Game {
         boosted: this.isBoosted(p),
         slowFactor: slow.factor,
         noRun: slow.noRun,
+        crouching: p.crouch,
+        sliding: isSliding(this, p),
       });
       if (stunned || isForced(this, p) || this.isRepairing(p)) p.budget = 0;
       else p.budget = Math.min(p.budget + speed * dt * 1.2, speed * 0.6);
     }
 
+    if (!this.titan) stepNormal(this, dt);
     this.stepBullets(dt);
     stepAnchors(this, dt);
     stepPulls(this, dt);
@@ -857,7 +903,7 @@ export class Game {
       // 누군가 수리 중(로봇·변장한 살가죽 포함)이면 노란 불빛
       g.active = !g.done && (g.repairers > 0 || bonus > 0 || g.fake);
       if (g.done || (g.repairers === 0 && bonus === 0)) continue;
-      g.progress = Math.min(1, g.progress + (g.repairers * dt) / RULES.GENERATOR_REPAIR_TIME + bonus);
+      advanceGenerator(this, g, (g.repairers * dt) / RULES.GENERATOR_REPAIR_TIME + bonus);
       if (g.progress >= 1) {
         g.done = true;
         const doneCount = this.gens.filter((x) => x.done).length;
@@ -1018,6 +1064,8 @@ export class Game {
       time: r2(this.time),
       players: [...this.players.values()].map((p) => {
         const invis = this.isInvisible(p);
+        // 쓰레기통에 숨은 생존자의 위치는 살아 있는 술래에게 보내지 않는다
+        if (p.hiding && !spectator && me.role === ROLE.HUNTER) return { id: p.id, hidden: 1, st: p.status, hits: p.hits };
         // 땅속의 익사자도 생존자에게는 위치를 보내지 않는다
         if ((invis || p.dive) && hideInvis) return { id: p.id, hidden: 1, st: p.status, hits: p.hits };
         return {
@@ -1039,6 +1087,9 @@ export class Game {
           ...(p.disguiseAs ? (hideInvis ? { look: p.disguiseAs } : { disg: p.disguiseAs }) : {}),
           ...(p.pulledBy ? { pull: p.pulledBy } : {}), // 선장 닻에 끌려오는 중
           ...(p.dashPhase ? { dash: p.dashPhase } : {}), // 질주자
+          ...(p.crouch ? { cr: isSliding(this, p) ? 2 : 1 } : {}), // 숙임(1)·슬라이딩(2)
+          ...(p.hiding ? { hide: p.hiding } : {}), // 쓰레기통에 숨음
+          ...(p.search ? { srch: 1 } : {}), // 술래: 쓰레기통을 뒤지는 중
           ...(p.dive ? { dive: 1 } : {}), // 익사자: 땅속
           ...(p.carriedBy ? { carry: p.carriedBy } : {}), // 팔척귀신에게 들려 있음
           ...(p.thrown ? { thrown: 1 } : {}), // 팔척귀신이 던져 날아가는 중
@@ -1048,7 +1099,7 @@ export class Game {
       }),
       threads,
       clones: this.clones.map((c) => ({ id: c.id, o: c.owner, x: r2(c.x), z: r2(c.z), yaw: r2(c.yaw), ...(c.y ? { y: r2(c.y) } : {}) })),
-      ...(this.titan ? { guns: this.guns.map((g) => ({ id: g.id, x: g.x, y: g.y, z: g.z })) } : {}),
+      ...(this.titan ? { guns: this.guns.map((g) => ({ id: g.id, x: g.x, y: g.y, z: g.z })) } : { items: this.items.map((i) => ({ id: i.id, k: i.kind, x: r2(i.x), z: r2(i.z) })) }),
       robots: this.robots.map((r) => ({ id: r.id, g: r.genId })),
       graves: this.graves.map((g) => ({ id: g.id, x: r2(g.x), z: r2(g.z), r: r2(g.rot) })),
       // 좀비: 모두에게 보임. ch=쫓는 중, lk=좀비가 된 생존자의 직업 모습, f=그 생존자
@@ -1063,7 +1114,7 @@ export class Game {
       })),
       anchors: this.anchors.map((a) => ({ id: a.id, x: r2(a.x), z: r2(a.z) })),
       wisps: this.wisps.map((w) => ({ id: w.id, x: r2(w.x), z: r2(w.z) })),
-      gens: this.gens.map((g) => ({ id: g.id, p: r2(g.progress), done: g.done ? 1 : 0, ...(g.active ? { rep: 1 } : {}) })),
+      gens: this.gens.map((g) => ({ id: g.id, p: r2(g.progress), done: g.done ? 1 : 0, ...(g.active ? { rep: 1 } : {}), ...(g.wires ? { w: { s: g.wireStage, l: g.wires.left, r: g.wires.right } } : {}) })),
       traps,
       exit: this.exit,
       voice: this.voiceFor(id),
@@ -1082,6 +1133,8 @@ export class Game {
         sskillLeft: r2(Math.max(0, me.sskillReadyAt - this.time)), // 생존자 직업 스킬 쿨타임
         rifleSlow: r2(Math.max(0, me.rifleSlowUntil - this.time)), // 술래: 군인 소총에 맞아 느려진 남은 시간
         rifleStacks: this.time < me.rifleSlowUntil ? me.rifleStacks || 1 : 0, // 술래: 소총 감속 겹 수
+        ...(me.item ? { item: me.item } : {}), // 들고 있는 아이템
+        ...(this.time < me.blindUntil ? { blind: r2(me.blindUntil - this.time) } : {}), // 연막탄에 가려진 남은 시간
         ...(this.isBoosted(me) ? { boost: r2(me.boostUntil - this.time) } : {}), // 마라토너 스퍼트 남은 시간
         ...(me.scls === 'soldier' ? { ammo: me.ammo, reloadLeft: r2(Math.max(0, me.reloadUntil - this.time)) } : {}),
         ...(me.carrying ? { carrying: me.carrying, carryLeft: r2(Math.max(0, me.carryUntil - this.time)) } : {}), // 팔척귀신

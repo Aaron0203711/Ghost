@@ -112,6 +112,13 @@ export class RoomManager {
       case 'wire':
         if (client.room?.game) client.room.game.handleWire(client.id, msg);
         break;
+      case 'slide':
+      case 'hide':
+      case 'search':
+      case 'item':
+      case 'wires':
+        if (client.room?.game) client.room.game.handleNormal(client.id, msg);
+        break;
       case 'setMode':
         this.setMode(client, msg.mode);
         break;

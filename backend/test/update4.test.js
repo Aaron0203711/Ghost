@@ -44,6 +44,7 @@ test('밸런스: 무적 1.5초, 질주자 발차기 2.7초, 선장 닻 초속 50
   const spot = clearSpot(game, [h]);
   Object.assign(h, { x: spot.x, z: spot.z, yaw: 0 });
   game.handleSkill('p1', { yaw: 0 });
+  run(game, 0.45); // 빨간 경로 표시 0.5초 (다음 틱에 발동)
   run(game, 0.2);
   assert.ok(Math.abs(game.anchors[0].traveled - 10) < 0.5, `0.2초에 10m (${game.anchors[0].traveled})`);
 });

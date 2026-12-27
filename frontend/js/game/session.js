@@ -8,6 +8,7 @@ import {
   stepStamina,
   speedFor,
   jumpHeight,
+  jumpHeightFor,
   HUNTER_CLASS,
   SNIPER,
   ASSASSIN,
@@ -39,6 +40,7 @@ import {
   slimeRadius,
   GRAVEDIGGER,
   MARATHONER,
+  CROUCH,
 } from '@shared/constants.js';
 import { makeDiveRing, disposeRing, makeDiveWarning, makeSplash, makeCrack } from './dive.js';
 import { buildWorld, buildSky } from './world.js';
@@ -74,6 +76,7 @@ import { Gyro } from './gyro.js';
 import { makeHpBar, makeDamagePop } from './training.js';
 import { sfx, unlockAudio, ensureHum, stopHum } from './audio.js';
 import { buildTitanWorld, TITAN_FOG, makeGiant, addOdmGear, TitanFx } from './titan.js';
+import { NormalFx, repairCap } from './normal.js';
 import { titanTrapSpot, titanThreadSpan } from '@shared/titanplace.js';
 
 const $ = (id) => document.getElementById(id);
@@ -246,6 +249,9 @@ export class GameSession {
     for (const w of start.slimes || []) this.addSlime(w);
     this.setupHud();
     this.setupControls(onOpenSettings);
+    // 일반 모드 전용: 아이템·숙이기·쓰레기통·빨간 경로·전선 (normal.js)
+    this.normal = this.titan ? null : new NormalFx(this, start);
+    for (const g of this.titan ? [] : start.generators) this.normal.crawl.add(genBox(g));
     if (this.titan) this.titanFx = new TitanFx(this, start);
 
     this.clock = new THREE.Timer();
@@ -569,12 +575,19 @@ export class GameSession {
         buttons:
           this.titan && !this.isHunter
             ? { wire: $('btn-main'), tgun: $('btn-tgun'), action: $('btn-action'), jump: $('btn-jump'), sskill: this.hasSSkill ? $('btn-sskill') : null }
-            : { main: $('btn-main'), action: $('btn-action'), jump: $('btn-jump'), sskill: this.hasSSkill ? $('btn-sskill') : null, hrun: this.isSkin ? $('btn-hrun') : null },
+            : { main: $('btn-main'), action: $('btn-action'), jump: $('btn-jump'), sskill: this.hasSSkill ? $('btn-sskill') : null, hrun: this.isSkin ? $('btn-hrun') : null, crouch: this.isHunter ? null : $('btn-crouch'), item: this.isHunter ? null : $('btn-item'), bin: $('btn-bin') },
       },
       () => this.settings.sensitivity,
     );
     this.controls.isHunter = this.isHunter;
     this.controls.titanSurvivor = this.titan && !this.isHunter; // 우클릭·F 와이어, 좌클릭 총
+    this.controls.normal = !this.titan; // C 숙이기, E 숨기·F 뒤지기, 생존자 좌클릭 아이템
+    for (const [key, fn] of [['crouch', 'pressCrouch'], ['bin', 'pressBin'], ['item', 'pressItem']]) {
+      this.controls.onPress(key, () => {
+        unlockAudio();
+        this.normal?.[fn]();
+      });
+    }
     this.controls.onPress('wire', () => {
       unlockAudio();
       this.tryWire();
@@ -685,7 +698,7 @@ export class GameSession {
       if (this.air === 'stick' && this.status === STATUS.ALIVE && this.stunLeft <= 0) this.net.send({ t: 'jump' });
       return;
     }
-    if (this.status !== STATUS.ALIVE || this.jumpT !== null || this.stunLeft > 0 || this.isRepairing() || this.forced) return;
+    if (this.status !== STATUS.ALIVE || this.jumpT !== null || this.stunLeft > 0 || this.isRepairing() || this.forced || this.normal?.crouch) return;
     if (!this.isHunter && this.boostLeft <= 0) {
       // 마라토너 스퍼트 중에는 스태미나를 쓰지 않는다
       if (this.stam.stamina < RULES.JUMP_STAMINA) {
@@ -732,9 +745,12 @@ export class GameSession {
     this.lastSkillAt = performance.now();
     // 쓰는 순간부터 쿨타임이 도는 직업은 바로 표시 (살가죽·질주자는 끝난 뒤부터)
     if (this.isCaptain || this.isGhost) this.skillLeft = this.skillCooldown;
+    const windup = !this.titan; // 일반 모드의 닻·던지기는 빨간 경로가 먼저 보이고 0.5초 뒤에 나간다 (normal.js)
     if (this.isCaptain) {
-      sfx.throwAnchor();
-      this.viewBat?.playSwing();
+      if (!windup) {
+        sfx.throwAnchor();
+        this.viewBat?.playSwing();
+      }
     } else if (this.isGhost) sfx.wisp();
     else if (this.isSkin) this.setDisguised(true);
     else if (this.isSprinter) sfx.dashCharge();
@@ -744,7 +760,7 @@ export class GameSession {
       this.skillLeft = this.skillCooldown;
       this.viewBat?.playSwing();
     }
-    else if (this.isPalcheok && this.carrying) {
+    else if (this.isPalcheok && this.carrying && !windup) {
       // 던지기: 그때부터 쿨타임
       this.carrying = null;
       this.skillLeft = this.skillCooldown;
@@ -946,6 +962,8 @@ export class GameSession {
       a.pitch = p.pitch;
       a.stunned = p.stun > 0;
       a.repairing = !!p.rep;
+      a.crouch = p.cr || 0; // 1 숙임, 2 슬라이딩
+      a.searching = !!p.srch; // 쓰레기통을 뒤지는 술래
       // 점프: 서버가 알려 준 경과 시간에서 이어서 높이를 계산
       if (p.jmp > 0 && (a.jumpT == null || Math.abs(a.jumpT - p.jmp) > 0.15)) a.jumpT = p.jmp;
       a.aiming = !!p.aim;
@@ -956,7 +974,7 @@ export class GameSession {
       // 광대 실에 걸려 빛남 (벽 너머로 보임). 최고의 스파이들: 투명화 순간 암살자에게 생존자가 빛나 보임
       const spySees = info.role === ROLE.SURVIVOR && performance.now() < this.spyRevealUntil;
       a.setReveal(!!p.glow || spySees);
-      a.group.visible = p.st === STATUS.ALIVE && p.id !== this.spectateId && !p.look && !p.dive; // 땅속 익사자는 안 보임
+      a.group.visible = p.st === STATUS.ALIVE && p.id !== this.spectateId && !p.look && !p.dive && !p.hide; // 쓰레기통에 숨은 생존자, 땅속 익사자는 안 보임
     }
     // 떠난 플레이어
     for (const [id, a] of this.avatars) {
@@ -974,6 +992,7 @@ export class GameSession {
     this.syncProjectiles(this.anchorMeshes, s.anchors || [], this.makeAnchorModel);
     this.syncProjectiles(this.wispMeshes, s.wisps || [], this.makeWispModel);
     this.titanFx?.onState(s);
+    this.normal?.onState(s);
     this.syncThreads(s.threads || []);
     this.syncClones(s.clones || []);
     this.syncRobots(s.robots || []);
@@ -1024,7 +1043,7 @@ export class GameSession {
     for (const g of s.gens) {
       const gen = this.gens.get(g.id);
       if (!gen) continue;
-      gen.progress = g.p;
+      gen.progress = gen.serverProgress = g.p;
       gen.done = !!g.done;
       gen.model.set(g.p, gen.done, !!g.rep);
     }
@@ -1276,6 +1295,7 @@ export class GameSession {
     const name = (id) => this.info.get(id)?.name ?? '?';
     const me = e.id === this.myId;
     this.titanFx?.onEvent(e);
+    this.normal?.onEvent(e);
     switch (e.kind) {
       case 'swing':
         if (e.id !== this.myId) {
@@ -1377,6 +1397,7 @@ export class GameSession {
         sfx.trapSnap();
         if (me) {
           this.stunLeft = RULES.TRAP_STUN;
+          this.stunLabel = null;
           this.flash('stun');
           this.controls.releaseAll();
         }
@@ -1525,7 +1546,7 @@ export class GameSession {
           if (e.reason === 'timeout') {
             this.stunLeft = Math.max(this.stunLeft, PALCHEOK.DROP_STUN);
             this.centerMsg(`힘이 빠져 내려놓았다… ${PALCHEOK.DROP_STUN}초 기절`, 1.5);
-          } else if (e.reason === 'taser') this.centerMsg('테이저건에 맞아 놓쳤다!', 1.5);
+          } else if (e.reason === 'taser') this.centerMsg('총에 맞아 놓쳤다!', 1.5);
         } else if (e.target === this.myId) {
           this.centerMsg(e.reason === 'taser' ? '⚡ 팔척귀신이 나를 놓쳤다! 도망쳐요' : '팔척귀신이 나를 내려놓았다! 도망쳐요', 1.5);
         } else if (e.target && e.reason === 'taser') this.feed(`⚡ 팔척귀신이 ${name(e.target)}을(를) 놓쳤다`, 'good');
@@ -1613,6 +1634,7 @@ export class GameSession {
             else this.feed(`⚡ ${name(e.id)}의 테이저건이 거인을 맞혔다 (${count.n}/${count.need})`, this.isHunter ? 'bad' : 'good');
           } else if (e.hit === this.myId) {
             this.stunLeft = POLICE.STUN;
+            this.stunLabel = null;
             this.flash('stun');
             this.controls.releaseAll();
             this.centerMsg(`⚡ 테이저건에 맞았다! ${POLICE.STUN}초 동안 움직일 수 없다`, 2);
@@ -1982,8 +2004,11 @@ export class GameSession {
     this.interact = !this.isHunter && !this.titan && c.isHeld('main');
     // 발전기를 수리하는 동안(수리 키를 누르고 있는 동안)에는 움직일 수 없다
     const repairing = this.isRepairing();
+    this.normal?.stepCrouch(dt, c.keyHeld('crouch'));
+    const crouching = !!this.normal?.crouch;
+    const sliding = !!this.normal?.sliding;
     const mv = alive && !stunned && !this.forced && !repairing ? c.moveVector() : { x: 0, y: 0 };
-    this.moving = mv.x !== 0 || mv.y !== 0;
+    this.moving = mv.x !== 0 || mv.y !== 0 || (sliding && alive);
     // 살가죽은 Shift(휴대폰은 달리기 버튼)로 변장 중에만 달린다
     const wantsRun = this.isHunter ? this.isSkin && c.isHeld('hrun') : c.isHeld('action');
     this.wantsRun = wantsRun;
@@ -1991,9 +2016,9 @@ export class GameSession {
     const boosted = this.boostLeft > 0 && alive; // 마라토너 스퍼트: 스태미나 무제한
     this.boostLeft = Math.max(0, this.boostLeft - dt);
     if (!this.isHunter && boosted) {
-      this.running = wantsRun && !stunned && !this.noRun && this.moving;
+      this.running = wantsRun && !stunned && !this.noRun && !crouching && this.moving;
       stepStamina(this.stam, false, false, dt, this.staminaMax);
-    } else if (!this.isHunter) this.running = stepStamina(this.stam, wantsRun && !stunned && !this.noRun, this.moving, dt, this.staminaMax);
+    } else if (!this.isHunter) this.running = stepStamina(this.stam, wantsRun && !stunned && !this.noRun && !crouching, this.moving, dt, this.staminaMax);
     else if (this.isSkin) this.running = stepStamina(this.stam, wantsRun && this.disguised && !stunned, this.moving, dt, this.staminaMax, SKINWALKER_STAMINA_REGEN);
     if (alive && this.moving) {
       const speed = speedFor(this.role, this.running, {
@@ -2009,14 +2034,20 @@ export class GameSession {
         boosted,
         slowFactor: this.isHunter ? 1 : this.slowFactor,
         noRun: this.noRun,
+        crouching,
+        sliding,
       });
       const sin = Math.sin(this.yaw);
       const cos = Math.cos(this.yaw);
       // 앞 = (-sin, -cos), 오른쪽 = (cos, -sin)
-      const dx = (-sin * mv.y + cos * mv.x) * speed * dt;
-      const dz = (-cos * mv.y - sin * mv.x) * speed * dt;
+      let hx = -sin * mv.y + cos * mv.x;
+      let hz = -cos * mv.y - sin * mv.x;
+      if (sliding) ({ x: hx, z: hz } = this.normal.slideDir); // 미끄러지는 동안에는 직진
+      else if (this.normal) this.normal.dir = { x: hx, z: hz };
+      const dx = hx * speed * dt;
+      const dz = hz * speed * dt;
       // 입체기동: 지붕 위에서는 그 집에 밀려나지 않는다 (서버와 같은 기준)
-      const world = this.titan && !this.isHunter ? this.collision.at(this.y) : this.collision;
+      const world = this.titan && !this.isHunter ? this.collision.at(this.y) : crouching ? this.normal.crawl : this.collision;
       const p = world.move(this.pos.x, this.pos.z, dx, dz, this.radius);
       // 유령: 벽을 빠져나온 순간부터 1초 동안 느려진다 (서버와 같은 판정)
       if (this.isGhost && ghostWallExit(this.wallState, this.wallWorld, this.pos.x, this.pos.z, p.x, p.z)) this.wallSlowLeft = GHOST.WALL_SLOW_TIME;
@@ -2065,6 +2096,7 @@ export class GameSession {
         moving: this.moving,
         interact: this.interact,
         aim: this.aiming,
+        crouch: crouching,
         corr: this.corr,
       });
     }
@@ -2084,6 +2116,7 @@ export class GameSession {
     }
 
     this.titanFx?.update(dt);
+    this.normal?.update(dt);
     this.updateCamera(dt);
     this.updateHud(dt);
     this.updateHackHud(dt);
@@ -2099,7 +2132,7 @@ export class GameSession {
         this.cycleSpectate();
       } else {
         // 팔척귀신은 2.3m, 들리거나 던져진 사람은 몸 높이에서
-        const sEye = a.carried || a.thrown ? a.group.position.y + 0.2 : eyeHeightFor(info?.cls, this.titan) + a.group.position.y;
+        const sEye = a.carried || a.thrown ? a.group.position.y + 0.2 : (a.crouch ? CROUCH.EYE_HEIGHT : eyeHeightFor(info?.cls, this.titan)) + a.group.position.y;
         cam.position.set(a.pos.x, sEye, a.pos.z);
         cam.rotation.set(a.pitch ?? 0, a.yaw, 0);
         if (cam.fov !== 75) {
@@ -2135,7 +2168,7 @@ export class GameSession {
     if (this.jumpT !== null) {
       // 프레임이 느려도 서버와 같은 0.5초가 되도록 실제 시계로 잰다
       this.jumpT = (performance.now() - this.jumpStart) / 1000;
-      jy = jumpHeight(this.jumpT);
+      jy = jumpHeight(this.jumpT, jumpHeightFor(this.isHunter ? this.hunterClass : null, this.titan));
       if (this.jumpT >= RULES.JUMP_TIME) {
         this.jumpT = null;
         this.landDip = 0.12; // 착지하면 살짝 내려앉았다 올라온다
@@ -2143,8 +2176,9 @@ export class GameSession {
       }
     }
     // 팔척귀신은 2.3m. 팔척귀신에게 들리면 머리 위 높이(2.9m)에서 본다
-    const baseEye = (this.carriedBy ? (this.titan ? 1 : 2.9) : this.eyeHeight) + (this.titan ? this.y : 0);
-    const eye = (this.stunLeft > 0 ? baseEye - 0.25 : baseEye) + jy;
+    const crouched = !!this.normal?.crouch;
+    const baseEye = (this.carriedBy ? (this.titan ? 1 : 2.9) : this.normal ? this.normal.eye(this.eyeHeight) : this.eyeHeight) + (this.titan ? this.y : 0);
+    const eye = (this.stunLeft > 0 && !crouched ? baseEye - 0.25 : baseEye) + jy;
     const dip = Math.sin(Math.min(1, this.landDip / 0.12) * Math.PI) * this.landDip;
     // 흔들림(좌우)은 바라보는 방향의 오른쪽으로
     const rx = Math.cos(this.yaw) * sway;
@@ -2227,12 +2261,16 @@ export class GameSession {
       $('hud-repair').classList.toggle('hidden', !gen);
       if (gen) {
         // 서버 진행도에 내 수리분을 살짝 앞당겨 보여줘서 부드럽게
-        if (repairing) gen.progress = Math.min(0.999, gen.progress + dt / RULES.GENERATOR_REPAIR_TIME);
+        if (repairing && !gen.wires) gen.progress = Math.min(this.titan ? 0.999 : Math.max(gen.progress, repairCap(gen.serverProgress ?? 0)), gen.progress + dt / RULES.GENERATOR_REPAIR_TIME);
         $('repair-fill').style.transform = `scaleX(${gen.progress})`;
-        $('repair-text').textContent = repairing
+        $('repair-text').textContent = gen.wires
+          ? repairing
+            ? '🔌 전선을 이으면 이어서 수리해요 (손을 떼면 처음부터)'
+            : `🔌 발전기 ${Math.floor(gen.progress * 100)}% · 수리 버튼을 누른 채 전선을 이으세요`
+          : repairing
           ? `수리 중… ${Math.floor(gen.progress * 100)}%`
           : `발전기 ${Math.floor(gen.progress * 100)}% · 수리 버튼을 꾹 누르세요`;
-        if (repairing && Math.random() < dt * 6) sfx.repairTick();
+        if (repairing && !gen.wires && Math.random() < dt * 6) sfx.repairTick();
       }
       // 심장 박동: 술래가 가까울수록 빠르고 크게
       // 가장 가까운 술래 기준 (술래가 2명일 수 있음)
@@ -2276,8 +2314,11 @@ export class GameSession {
     const stun = $('hud-stun');
     if (this.stunLeft > 0 && alive) {
       stun.classList.remove('hidden');
-      stun.textContent = this.isHunter ? `⚡ 테이저건 스턴! ${this.stunLeft.toFixed(1)}초` : `덫에 걸렸다! ${this.stunLeft.toFixed(1)}초`;
-    } else stun.classList.add('hidden');
+      stun.textContent = `${this.stunLabel ?? (this.isHunter ? '⚡ 테이저건 스턴!' : '덫에 걸렸다!')} ${this.stunLeft.toFixed(1)}초`;
+    } else {
+      stun.classList.add('hidden');
+      this.stunLabel = null;
+    }
 
     if (this.exit) {
       const ref = this.status !== STATUS.ALIVE && this.spectateId ? this.avatars.get(this.spectateId) : null;
@@ -2661,6 +2702,7 @@ export class GameSession {
   dispose() {
     this.disposed = true;
     this.titanFx?.dispose();
+    this.normal?.dispose();
     if (this.diveAim) this.endDiveAim(false);
     cancelAnimationFrame(this.raf);
     this.controls.dispose();

@@ -241,4 +241,22 @@ export const sfx = {
     tone({ freq: 400, to: 900, dur: 0.25, type: 'triangle', vol: 0.12 });
     noiseBurst(0.3, 0.15, 1800);
   },
+  // 7차 업데이트: 아이템, 슬라이딩, 쓰레기통, 전선
+  pickup: () => {
+    tone({ freq: 700, dur: 0.07, type: 'triangle', vol: 0.12 });
+    tone({ freq: 1050, dur: 0.12, type: 'triangle', vol: 0.12, delay: 0.07 });
+  },
+  slide: () => noiseBurst(0.55, 0.25, 420),
+  bin: (vol = 1) => {
+    if (vol <= 0) return;
+    noiseBurst(0.18, 0.35 * vol, 1200);
+    tone({ freq: 210, to: 120, dur: 0.18, type: 'square', vol: 0.07 * vol });
+    noiseBurst(0.5, 0.18 * vol, 700);
+  },
+  wireOk: () => tone({ freq: 880, to: 1320, dur: 0.1, type: 'triangle', vol: 0.12 }),
+  wireBad: () => tone({ freq: 180, to: 110, dur: 0.18, type: 'square', vol: 0.09 }),
+  wireDone: () => {
+    tone({ freq: 660, dur: 0.1, vol: 0.12 });
+    tone({ freq: 990, dur: 0.18, vol: 0.12, delay: 0.09 });
+  },
 };

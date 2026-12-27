@@ -5,7 +5,7 @@ import { RULES, ROLE, STATUS, HUNTER_CLASS, CLOWN, TRAP_DUO, SNIPER, aimDirectio
 
 const r2 = (v) => Math.round(v * 100) / 100;
 const alive = (p) => p && p.status === STATUS.ALIVE;
-const survivors = (game) => [...game.players.values()].filter((s) => s.role === ROLE.SURVIVOR && alive(s));
+const survivors = (game) => [...game.players.values()].filter((s) => s.role === ROLE.SURVIVOR && alive(s) && !s.hiding); // 쓰레기통에 숨은 생존자는 걸리지 않는다
 
 /** 점 (px,pz)에서 선분 a→b까지 거리 */
 export function distToSegment(px, pz, ax, az, bx, bz) {

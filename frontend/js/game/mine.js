@@ -1,7 +1,8 @@
 // 폐광산 테마: 마을 맵과 같은 배치(충돌 박스)를 갱도 안의 폐광 분위기로 그린다.
 // 암반 벽, 녹슨 함석 건물, 광차, 레일, 갱도 버팀목, 랜턴, 바위 천장.
 import * as THREE from 'three';
-import { Batch, texturedBox, place, gableRoof, groundPlane, lambert, waterMaterial, deep } from './world.js';
+import { visualBoxes } from '@shared/holes.js';
+import { Batch, texturedBox, wallBox, wallMid, place, gableRoof, groundPlane, lambert, waterMaterial, deep } from './world.js';
 import { canvasTexture, reliefTexture, noise, hNoise, hBump, hFill, hLine, wood as woodTex } from './textures.js';
 import { reflect } from './reflect.js';
 
@@ -331,12 +332,12 @@ export function buildMineWorld(scene, map) {
     // canopy(나무)는 갱도에 없음
   }
 
-  for (const b of map.boxes) {
-    const t = hash(b.x, b.z);
+  for (const b of visualBoxes(map)) {
+    const t = b.at ? hash(b.at.x, b.at.z) : hash(b.x, b.z); // 개구멍으로 나뉜 담장 조각은 같은 색
     switch (b.kind) {
       case 'wall':
         // 거친 암반 벽 + 위쪽 나무 들보
-        B.rock.add(place(texturedBox(b.w, b.h, b.d, 2, 2), b.x, b.h / 2, b.z), t < 0.5 ? '#c8bcae' : '#b3a898');
+        B.rock.add(place(wallBox(b, 2, 2), b.x, wallMid(b), b.z), t < 0.5 ? '#c8bcae' : '#b3a898');
         B.wood.add(place(new THREE.BoxGeometry(b.w + 0.06, 0.16, b.d + 0.06), b.x, b.h + 0.08, b.z), '#5a4330');
         break;
       case 'boundary':
@@ -344,7 +345,7 @@ export function buildMineWorld(scene, map) {
         B.rock.add(place(texturedBox(b.w, MINE_CEILING, b.d, 4, 4), b.x, MINE_CEILING / 2, b.z), '#8f8478');
         break;
       case 'stonewall':
-        B.rock.add(place(texturedBox(b.w, b.h, b.d, 2, 2), b.x, b.h / 2, b.z), '#9d9284');
+        B.rock.add(place(wallBox(b, 2, 2), b.x, wallMid(b), b.z), '#9d9284');
         break;
       case 'house':
         buildMineBuilding(B, b, t);

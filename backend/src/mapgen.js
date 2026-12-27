@@ -3,7 +3,8 @@
 // 모든 장애물은 충돌 박스(boxes)로 내보내며, 클라이언트는 같은 데이터로 렌더링과 충돌 예측을 한다.
 
 import { CollisionWorld } from '../../shared/collision.js';
-import { RULES, SUN } from '../../shared/constants.js';
+import { RULES, SUN, CROUCH } from '../../shared/constants.js';
+import { crawlBoxes } from '../../shared/holes.js';
 import { generateTitanMap } from './titanmap.js';
 
 export const MAP_SIZE = 150;
@@ -44,6 +45,49 @@ export const MAP_THEMES = Object.freeze({
 
 export function generateMap(seed = Date.now(), theme = 'village') {
   if (theme === 'titan') return generateTitanMap(seed); // 입체기동 모드 전용 맵
+  const map = buildMap(seed, theme);
+  map.holes = makeHoles(map);
+  return map;
+}
+
+/**
+ * 개구멍: 길이 2m 이상인 담장·벽마다 하나. 맵 배치가 바뀌지 않도록 다른 난수를 쓴다.
+ * 양쪽이 모두 걸어서 갈 수 있는 곳이고 다른 물건에 막히지 않은 자리에만 뚫는다 (그런 자리가 없는 담장은 건너뜀).
+ * 반환: { x, z, ax(1이면 담장이 x축 방향), t(담장 두께), b(boxes 번호) }[]
+ */
+function makeHoles(map) {
+  const rand = mulberry32((map.seed ^ 0x5bd1e995) >>> 0);
+  const world = new CollisionWorld(map.boxes);
+  const start = map.hunterSpawns?.[0] ?? { x: roadCenter(2), z: roadCenter(2) };
+  const key = (x, z) => `${Math.floor((x + HALF) / 0.5)},${Math.floor((z + HALF) / 0.5)}`;
+  const reach = new Set(reachableCells(world, start.x, start.z).map((c) => key(c.x, c.z)));
+  const holes = [];
+  map.boxes.forEach((b, i) => {
+    const ax = b.w >= b.d ? 1 : 0;
+    const len = ax ? b.w : b.d;
+    if (!CROUCH.HOLE_KINDS.includes(b.kind) || len < CROUCH.HOLE_MIN_WALL) return;
+    const t = ax ? b.d : b.w;
+    const room = len / 2 - CROUCH.HOLE_WIDTH / 2 - 0.35; // 담장 끝에서 조금 띄운다
+    const n = Math.max(1, Math.floor((room * 2) / 0.4) + 1);
+    const first = Math.floor(rand() * n);
+    for (let k = 0; k < n; k++) {
+      const off = n === 1 ? 0 : -room + ((first + k) % n) * ((room * 2) / (n - 1));
+      const at = (cross, along = 0) => (ax ? [b.x + off + along, b.z + cross] : [b.x + cross, b.z + off + along]);
+      const side = (s) => reach.has(key(...at(s * (t / 2 + 0.7)))) && world.isFree(...at(s * (t / 2 + 0.45)), 0.42) && world.isFree(...at(s * (t / 2 + 0.9)), 0.42);
+      if (!side(1) || !side(-1)) continue;
+      const [x, z] = at(0);
+      const h = { x: round(x), z: round(z), ax, t: round(t), b: i };
+      // 겹쳐 있는 다른 담장이 구멍을 막지 않는지
+      const near = map.boxes.filter((o, j) => j !== i && Math.abs(o.x - x) < o.w / 2 + 2 && Math.abs(o.z - z) < o.d / 2 + 2);
+      if (!new CollisionWorld(crawlBoxes([...near, b], [{ ...h, b: near.length }])).isFree(x, z, RULES.PLAYER_RADIUS + 0.1)) continue;
+      holes.push(h);
+      break;
+    }
+  });
+  return holes;
+}
+
+function buildMap(seed, theme) {
   if (!MAP_THEMES[theme]) theme = 'village';
   if (theme === 'backrooms') return generateBackrooms(seed);
   const rand = mulberry32(seed);

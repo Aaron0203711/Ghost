@@ -2776,3 +2776,205 @@ body:not(.touch) #titan-gun .mo {
   background: rgba(255, 255, 255, 0.15);
   font-size: 11px;
 }
+
+/* ───────────── 일반 모드: 아이템·숙이기·쓰레기통·전선 ───────────── */
+
+.mode-titan .nt-h {
+  display: none;
+}
+
+/* 연막탄에 가려진 술래 화면 */
+#smoke-blind {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(circle at 30% 40%, #c4c8cf, transparent 60%), radial-gradient(circle at 75% 65%, #b2b7bf, transparent 55%), #9ea3ac;
+}
+
+/* 쓰레기통 안: 화면 위아래가 어둡게 */
+#screen-game.hiding #game-canvas-wrap::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(rgba(8, 14, 10, 0.96) 24%, transparent 32%, transparent 60%, rgba(8, 14, 10, 0.96) 68%);
+}
+
+#hud-bin {
+  position: absolute;
+  left: 50%;
+  bottom: calc(96px + var(--safe-b));
+  transform: translateX(-50%);
+  width: min(280px, 44vw);
+  text-align: center;
+  font-size: 13px;
+  font-weight: 800;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+}
+
+.cls-skinwalker #hud-bin {
+  bottom: calc(128px + var(--safe-b));
+}
+
+#hud-bin .bar {
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  margin-bottom: 4px;
+}
+
+#hud-bin .bar i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #c98a2f, #ffd98a);
+  transform-origin: left;
+  transform: scaleX(0);
+}
+
+.spectating #hud-bin,
+.spectating #cd-item,
+.spectating #wire-box {
+  display: none !important;
+}
+
+.ctl-btn.crouch {
+  right: calc(28px + 76px + 14px + var(--safe-r));
+  bottom: calc(30px + var(--safe-b));
+  width: 62px;
+  height: 62px;
+}
+
+.ctl-btn.item {
+  right: calc(28px + 76px + 14px + var(--safe-r));
+  bottom: calc(106px + var(--safe-b));
+  width: 62px;
+  height: 62px;
+  border-color: rgba(255, 216, 74, 0.8);
+  background: rgba(120, 90, 10, 0.5);
+}
+
+.ctl-btn.bin {
+  right: calc(28px + 76px + 14px + 62px + 12px + var(--safe-r));
+  bottom: calc(30px + var(--safe-b));
+  width: 62px;
+  height: 62px;
+  border-color: var(--good);
+  box-shadow: 0 0 14px rgba(79, 209, 122, 0.5);
+}
+
+.ctl-btn.crouch .ico,
+.ctl-btn.item .ico,
+.ctl-btn.bin .ico {
+  font-size: 20px;
+}
+
+.ctl-btn.crouch .lbl,
+.ctl-btn.item .lbl,
+.ctl-btn.bin .lbl {
+  font-size: 10px;
+}
+
+.ctl-btn.crouch.active {
+  border-color: #f2c84a;
+  box-shadow: 0 0 14px rgba(242, 200, 74, 0.55);
+}
+
+@media (max-height: 430px) {
+  .ctl-btn.crouch,
+  .ctl-btn.item,
+  .ctl-btn.bin {
+    width: 54px;
+    height: 54px;
+    right: calc(28px + 66px + 12px + var(--safe-r));
+  }
+  .ctl-btn.item {
+    bottom: calc(98px + var(--safe-b));
+  }
+  .ctl-btn.bin {
+    right: calc(28px + 66px + 12px + 54px + 10px + var(--safe-r));
+  }
+}
+
+/* PC 생존자: 들고 있는 아이템 (직업 스킬 칸 오른쪽) */
+#cd-item {
+  position: absolute;
+  left: calc(50% + min(120px, 17vw) + 16px + 68px);
+  bottom: calc(26px + var(--safe-b));
+  border-color: rgba(255, 216, 74, 0.8);
+  pointer-events: none;
+}
+
+#cd-sskill.passive ~ #cd-item {
+  left: calc(50% + min(120px, 17vw) + 16px);
+}
+
+body.touch #cd-item {
+  display: none !important;
+}
+
+/* 발전기 전선 퍼즐: 오른쪽의 수리 버튼을 누른 채 다른 손으로 끌 수 있게 가운데에 */
+#wire-box {
+  position: absolute;
+  left: 50%;
+  top: 47%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px 14px;
+  border-radius: 16px;
+  background: rgba(16, 18, 24, 0.94);
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+  font-size: 14px;
+  touch-action: none;
+  user-select: none;
+  z-index: 4;
+}
+
+#wire-svg {
+  width: min(420px, 44vw, 84vh);
+  aspect-ratio: 3 / 2;
+  touch-action: none;
+  cursor: grab;
+}
+
+#wire-box.wrong {
+  animation: wire-wrong 0.3s ease;
+}
+
+@keyframes wire-wrong {
+  0%,
+  60% {
+    border-color: var(--bad);
+    margin-left: -8px;
+  }
+  30% {
+    margin-left: 8px;
+  }
+}
+
+@media (max-height: 520px) {
+  #wire-box {
+    top: 45%;
+    left: 45%;
+    padding: 8px 12px 10px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  #wire-svg {
+    width: min(44vw, 84vh);
+  }
+  .wiring #hud-repair {
+    visibility: hidden;
+  }
+}
+
+.mode-titan .ctl-btn.crouch {
+  display: none !important;
+}

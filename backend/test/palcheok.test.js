@@ -145,11 +145,12 @@ test('던지기: 아무것도 안 맞고 15m 날아가 떨어지면 피해 없�
   game.handleSkill('p1', { yaw: 0 });
   run(game, 1);
   game.handleSkill('p1', { yaw: 0 });
+  run(game, 0.5); // 빨간 경로 표시 0.5초
   assert.equal(ev('throw').length, 1);
   assert.ok(Math.abs(h.skillReadyAt - game.time - PALCHEOK.SKILL_COOLDOWN) < 1e-9);
-  run(game, 0.5);
+  run(game, 0.45);
   assert.ok(s.thrown, '초속 20m: 0.5초면 아직 날아가는 중');
-  run(game, 0.5);
+  run(game, 0.55);
   assert.equal(s.thrown, null);
   assert.equal(ev('thrownEnd')[0].msg.reason, 'land');
   assert.ok(Math.abs(Math.hypot(s.x - c.x, s.z - c.z) - PALCHEOK.THROW_RANGE) < 0.05);
@@ -303,6 +304,7 @@ test('도시괴담: 던진 생존자가 멈춘 자리에 지름 5m 땅 갈라짐
   Object.assign(near, { x: c.x + 2, z: c.z - 15 });
   Object.assign(far, { x: c.x + 4, z: c.z - 15 });
   game.handleSkill('p1', { yaw: 0 });
+  run(game, 0.5); // 빨간 경로 표시 0.5초
   run(game, 1);
   assert.equal(ev('thrownEnd')[0].msg.reason, 'land');
   assert.equal(ev('crack').length, 1);

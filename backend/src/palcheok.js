@@ -3,20 +3,23 @@
 
 import { RULES, ROLE, STATUS, PALCHEOK, URBAN_LEGEND } from '../../shared/constants.js';
 import { worldFor } from './abilities.js';
+import { castAfterTelegraph } from './normal.js';
 
 const r2 = (v) => Math.round(v * 100) / 100;
 const alive = (p) => p && p.status === STATUS.ALIVE;
 const forward = (yaw) => ({ x: -Math.sin(yaw), z: -Math.cos(yaw) });
 
-/** 생존자가 팔척귀신에게 들려 있거나 던져져 날아가는 중 (서버가 위치를 정함) */
+/** 생존자가 팔척귀신에게 들려 있거나 던져져 날아가는 중, 또는 쓰레기통에 숨은 중 (서버가 위치를 정하고, 다른 공격·함정에 걸리지 않음) */
 export function isCarriedOrThrown(s) {
-  return !!(s?.carriedBy || s?.thrown);
+  return !!(s?.carriedBy || s?.thrown || s?.hiding);
 }
 
 /** 스킬 키: 들고 있지 않으면 납치, 들고 있으면 던지기 */
 export function skillPalcheok(game, p) {
   if (p.carrying) {
-    throwCarried(game, p);
+    // 일반 모드: 빨간 경로를 0.5초 보여 준 뒤 던진다
+    if (game.titan) throwCarried(game, p);
+    else castAfterTelegraph(game, p, PALCHEOK.THROW_RANGE, PALCHEOK.THROW_HIT_RADIUS, (dir) => throwCarried(game, p, dir));
     return;
   }
   if (game.time < p.skillReadyAt) return;
@@ -40,6 +43,7 @@ export function skillPalcheok(game, p) {
   target.x = p.x;
   target.z = p.z;
   target.budget = 0;
+  target.crouch = false;
   target.interact = false;
   target.repairing = false;
   game.emit(null, { t: 'event', kind: 'grab', id: p.id, target: target.id, time: PALCHEOK.HOLD_TIME });
@@ -68,14 +72,13 @@ function grabTarget(game, p) {
 }
 
 /** 보던 방향(수평)으로 일자로 던진다 */
-function throwCarried(game, p) {
+function throwCarried(game, p, dir = forward(p.yaw)) {
   const s = game.players.get(p.carrying);
   p.carrying = null;
   p.carryUntil = 0;
   p.skillReadyAt = game.time + PALCHEOK.SKILL_COOLDOWN;
   if (!alive(s) || s.carriedBy !== p.id) return;
   s.carriedBy = null;
-  const dir = forward(p.yaw);
   s.x = p.x;
   s.z = p.z;
   s.thrown = { by: p.id, dir, traveled: 0 };
@@ -122,7 +125,7 @@ export function stepPalcheok(game, dt) {
       game.emit(null, { t: 'event', kind: 'drop', id: p.id, target: s?.id ?? null, reason: 'lost' });
       continue;
     }
-    if (game.time >= p.carryUntil) {
+    if (game.time >= p.carryUntil && !p.cast) {
       dropCarried(game, p, 'timeout', PALCHEOK.DROP_STUN);
       continue;
     }
@@ -182,7 +185,7 @@ function stepThrown(game, s, dt) {
 function crackGround(game, x, z, byId) {
   const hits = [];
   for (const o of [...game.players.values()]) {
-    if (o.role !== ROLE.SURVIVOR || !alive(o) || o.carriedBy) continue;
+    if (o.role !== ROLE.SURVIVOR || !alive(o) || o.carriedBy || o.hiding) continue;
     if (Math.hypot(o.x - x, o.z - z) > URBAN_LEGEND.CRACK_RADIUS + RULES.PLAYER_RADIUS) continue;
     hits.push(o.id);
     if (game.time >= o.invulnUntil) game.damage(o, byId, URBAN_LEGEND.CRACK_DAMAGE, { crack: 1 });

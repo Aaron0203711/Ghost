@@ -18,6 +18,7 @@ import {
 import { endDash, worldFor } from './abilities.js';
 import { dropCarried } from './palcheok.js';
 import { zombieAt } from './gravedigger.js';
+import { interruptHunter } from './normal.js';
 import { titanTaserHit } from './titan.js';
 
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -31,7 +32,7 @@ function fail(game, p, reason) {
 
 /** 스킬 키 (Q / 수리 왼쪽 버튼). 쓰였으면 true */
 export function useSurvivorSkill(game, p, msg = {}) {
-  if (!alive(p) || p.role !== ROLE.SURVIVOR) return false;
+  if (!alive(p) || p.role !== ROLE.SURVIVOR || p.hiding) return false;
   if (game.time < p.sskillReadyAt) return false;
   if (Number.isFinite(msg.yaw)) p.yaw = msg.yaw;
   if (Number.isFinite(msg.pitch)) p.pitch = Math.max(-1.5, Math.min(1.5, msg.pitch));
@@ -144,12 +145,13 @@ export function stepTasers(game, dt) {
   }
 }
 
-/** 테이저건에 맞은 술래: 4초 동안 이동·공격·스킬 불가 (질주 중이면 멈춤, 팔척귀신은 들고 있던 생존자를 놓침) */
-function stunHunter(game, h) {
-  h.stunUntil = Math.max(h.stunUntil, game.time + POLICE.STUN);
+/** 테이저건(4초)이나 아이템 총(2초)에 맞은 술래: 그동안 이동·공격·스킬 불가 (질주 중이면 멈춤, 팔척귀신은 들고 있던 생존자를 놓침) */
+export function stunHunter(game, h, time = POLICE.STUN) {
+  h.stunUntil = Math.max(h.stunUntil, game.time + time);
   h.budget = 0;
   h.aiming = false;
   if (h.dashPhase) endDash(game, h, 'stun');
+  if (!game.titan) interruptHunter(game, h); // 쓰레기통 뒤지기·빨간 경로 준비가 끊김
   if (h.carrying) dropCarried(game, h, 'taser'); // 팔척귀신: 들고 있던 생존자를 놓친다
 }
 

@@ -54,6 +54,64 @@ export const RULES = Object.freeze({
   INPUT_RATE: 20,
 });
 
+// ───────────── 일반 모드 전용 (훈련장 포함, 입체기동 이벤트 모드에는 없음) ─────────────
+
+/** 숙이기(PC: C를 누르는 동안, 휴대폰: 켜고 끄기)·슬라이딩·개구멍. 생존자만 */
+export const CROUCH = Object.freeze({
+  SPEED: kmh(8), // 걷기의 절반
+  EYE_HEIGHT: 0.75,
+  SLIDE_SPEED: kmh(28), // 달리면서 숙이면 0.6초 동안 직진
+  SLIDE_TIME: 0.6,
+  SLIDE_STAMINA: 1.5, // 부족하면 슬라이딩 없이 그냥 숙인다
+  SLIDE_COOLDOWN: 2, // 슬라이딩이 끝난 뒤부터
+  // 개구멍: 길이 2m 이상인 담장·벽마다 하나 (건물·바깥 경계 제외)
+  HOLE_WIDTH: 1.2,
+  HOLE_HEIGHT: 0.95,
+  HOLE_MIN_WALL: 2,
+  HOLE_KINDS: ['wall', 'stonewall'],
+});
+
+/** 쓰레기통: 맵마다 15개, 한 통에 1명. 숨은 동안 안 보이고 공격·스킬에 맞지 않는다 */
+export const BIN = Object.freeze({
+  COUNT: 15,
+  SIZE: 0.9, // 한 변 (정사각형)
+  HEIGHT: 1.15,
+  USE_RANGE: 1.5,
+  SEARCH_TIME: 0.75, // 술래가 뒤지는 시간 (그동안 못 움직임)
+  STUN: 1.2, // 꺼내진 생존자 스턴
+});
+
+/** 맵에 떨어지는 생존자 아이템: 시작할 때 7개, 그 뒤 20초마다 7개씩, 맵에 최대 21개 */
+export const ITEMS = Object.freeze({
+  BATCH: 7,
+  INTERVAL: 20,
+  MAX: 21,
+  PICKUP_RANGE: 1.5, // 다가가면 자동으로 줍는다 (한 개만 소지)
+  GUN_RANGE: 20,
+  GUN_SPEED: 150,
+  GUN_RADIUS: 0.3,
+  GUN_STUN: 2,
+  SMOKE_RANGE: 5,
+  SMOKE_SPEED: 12,
+  SMOKE_RADIUS: 3,
+  SMOKE_BLIND: 2,
+  MEDKIT_HEAL: 0.5,
+  DRINK_STAMINA: 7, // 스태미나 7초분
+});
+
+export const ITEM_INFO = Object.freeze({
+  gun: { name: '총', icon: '🔫', desc: '한 발, 20m. 맞은 술래 2초 스턴' },
+  smoke: { name: '연막탄', icon: '💨', desc: '최대 5m 던짐. 3m 안 술래의 시야를 2초간 가림' },
+  medkit: { name: '구급상자', icon: '🩹', desc: '체력 0.5칸 회복' },
+  drink: { name: '에너지 드링크', icon: '🥤', desc: '스태미나 7초분 회복' },
+});
+
+/** 선장 닻·질주자 질주·팔척귀신 던지기: 바닥에 빨간 경로가 0.5초 보인 뒤 나간다 */
+export const TELEGRAPH_TIME = 0.5;
+
+/** 발전기 전선: 수리 3·6·9초분마다 전선 4개를 색에 맞게 이어야 계속 수리할 수 있다 */
+export const WIRES = Object.freeze({ COUNT: 4, EVERY: 3 / RULES.GENERATOR_REPAIR_TIME, STAGES: 3 });
+
 export const ROLE = Object.freeze({ HUNTER: 'hunter', SURVIVOR: 'survivor' });
 
 export const STATUS = Object.freeze({
@@ -85,6 +143,7 @@ export function stepStamina(s, wantsRun, moving, dt, max = RULES.STAMINA_MAX, re
  *         slowed(암살자 기습 후 → 절반), disguised(살가죽 변장 → 생존자 걷기 속도, 달리면 원래 술래 속도),
  *         scls(생존자 직업: 푸드파이터는 10% 느림),
  *         slowFactor(생존자 감속 배율: 덫이 풀린 뒤, 조준 저격, 실 함정), noRun(생존자 달리기 불가),
+ *         crouching(숙인 생존자 → 8km/h), sliding(슬라이딩 → 28km/h),
  *         rifleStacks(군인 소총에 맞은 횟수 → 첫 발 29.74%, 한 발마다 2%씩 더 감소, 곱해짐), boosted(마라토너 스킬 → 3% 증가) }
  * 질주자는 기본 10% 빠르고, 살덩이는 기본 5% 느리다.
  */
@@ -95,7 +154,13 @@ export function speedFor(role, running, mods = {}) {
     const rifle = rifleSlowFactor(mods.rifleStacks ?? (mods.rifleSlowed ? 1 : 0));
     return hunterBaseSpeed({ ...mods, running }) * rifle * (mods.titan ? TITAN.SPEED_FACTOR : 1);
   }
-  const base = running && !mods.noRun ? RULES.SURVIVOR_RUN_SPEED : RULES.SURVIVOR_WALK_SPEED;
+  const base = mods.sliding
+    ? CROUCH.SLIDE_SPEED
+    : mods.crouching
+      ? CROUCH.SPEED
+      : running && !mods.noRun
+        ? RULES.SURVIVOR_RUN_SPEED
+        : RULES.SURVIVOR_WALK_SPEED;
   const cls = mods.scls === SURVIVOR_CLASS.FOODFIGHTER ? FOODFIGHTER.SPEED_FACTOR : 1;
   const boost = mods.boosted ? MARATHONER.SPEED_FACTOR : 1; // 마라토너 스킬: 걷기·달리기 모두 3% 증가
   return base * cls * boost * (mods.slowFactor ?? 1);
@@ -276,6 +341,7 @@ export function diveStats(synergies = []) {
  *  빗나가도(잡을 생존자가 없어도) 쿨타임 9초. 잡은 경우 쿨타임은 던지거나 내려놓은 뒤부터 */
 export const PALCHEOK = Object.freeze({
   EYE_HEIGHT: 2.3,
+  JUMP_HEIGHT: 0.3, // 일반 모드: 다른 술래(0.6m)보다 낮게 뛴다 (떠 있는 시간은 같음)
   GRAB_RANGE: 3,
   HOLD_TIME: 5,
   THROW_SPEED: 20,
@@ -546,10 +612,15 @@ export function aimDirection(yaw, pitch) {
 }
 
 /** 점프 시작 후 t초일 때 높이 (포물선, 0 ~ JUMP_HEIGHT) */
-export function jumpHeight(t) {
+export function jumpHeight(t, height = RULES.JUMP_HEIGHT) {
   if (t <= 0 || t >= RULES.JUMP_TIME) return 0;
   const k = t / RULES.JUMP_TIME;
-  return 4 * RULES.JUMP_HEIGHT * k * (1 - k);
+  return 4 * height * k * (1 - k);
+}
+
+/** 점프 높이: 모두 0.6m, 일반 모드의 팔척귀신만 0.3m */
+export function jumpHeightFor(cls, titan = false) {
+  return cls === HUNTER_CLASS.PALCHEOK && !titan ? PALCHEOK.JUMP_HEIGHT : RULES.JUMP_HEIGHT;
 }
 
 // 음성 채팅 (거리에 따라 크기가 달라짐). 소리 크기는 서버가 정해서 각자에게 보낸다

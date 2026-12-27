@@ -1,6 +1,7 @@
 // 백룸 테마: 끝없이 이어지는 노란 벽지 사무실 방. 눅눅한 카펫, 천장 타일, 형광등.
 import * as THREE from 'three';
-import { Batch, texturedBox, place, groundPlane, lambert } from './world.js';
+import { visualBoxes } from '@shared/holes.js';
+import { Batch, texturedBox, wallBox, wallMid, place, groundPlane, lambert } from './world.js';
 import { canvasTexture, reliefTexture, noise, hNoise, hFill } from './textures.js';
 import { reflect } from './reflect.js';
 
@@ -145,9 +146,9 @@ export function buildBackroomsWorld(scene, map) {
   c.rotateX(Math.PI);
   B.ceiling.add(place(c, 0, ceil, 0));
 
-  for (const b of map.boxes) {
+  for (const b of visualBoxes(map)) {
     if (b.kind === 'wall') {
-      B.wall.add(place(texturedBox(b.w, b.h, b.d, 1.2, 1.9), b.x, b.h / 2, b.z));
+      B.wall.add(place(wallBox(b, 1.2, 1.9), b.x, wallMid(b), b.z));
       // 칸막이 위 마감
       B.trim.add(place(new THREE.BoxGeometry(b.w + 0.02, 0.05, b.d + 0.02), b.x, b.h + 0.025, b.z), '#a8975c');
     } else if (b.kind === 'pillar' || b.kind === 'boundary') {
